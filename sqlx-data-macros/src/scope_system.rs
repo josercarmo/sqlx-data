@@ -617,34 +617,12 @@ impl ScopeManager {
         existing_where: Option<&sqlparser::ast::Expr>,
         scope_conditions: &[sqlparser::ast::Expr],
     ) -> SynResult<sqlparser::ast::Expr> {
-        use sqlparser::ast::{BinaryOperator, Expr};
-
-        if scope_conditions.is_empty() {
-            return existing_where
-                .cloned()
-                .ok_or(syn_error("No conditions to combine"));
-        }
-
-        // Start with scope conditions combined with AND
-        let mut combined = scope_conditions[0].clone();
-        for condition in scope_conditions.iter().skip(1) {
-            combined = Expr::BinaryOp {
-                left: Box::new(combined),
-                op: BinaryOperator::And,
-                right: Box::new(condition.clone()),
-            };
-        }
-
-        // If there's an existing WHERE, combine with AND
-        if let Some(existing) = existing_where {
-            combined = Expr::BinaryOp {
-                left: Box::new(existing.clone()),
-                op: BinaryOperator::And,
-                right: Box::new(combined),
-            };
-        }
-
-        Ok(combined)
+        existing_where
+            .into_iter()
+            .chain(scope_conditions)
+            .cloned()
+            .reduce(sqlx_data_parser::util::grouped_and)
+            .ok_or_else(|| syn_error("No conditions to combine"))
     }
 
     /// Parse scope SQL as a SELECT item for SELECT scopes
@@ -991,6 +969,28 @@ mod tests {
         // Check that ORDER BY is added
         assert!(result.contains("ORDER BY"));
         assert!(result.contains("name ASC"));
+    }
+
+    #[test]
+    fn scopes_preserve_disjunctions_in_where_and_having() {
+        let mut manager = ScopeManager::new();
+        manager.add_scope(
+            "visible".into(),
+            "c = 1 OR d = 1".into(),
+            ScopeTarget::Where,
+        );
+        manager.add_scope(
+            "totals".into(),
+            "SUM(c) > 1 OR SUM(d) > 1".into(),
+            ScopeTarget::Having,
+        );
+        let sql =
+            "SELECT id FROM items WHERE a = 1 OR b = 1 GROUP BY id HAVING SUM(a) > 1 OR SUM(b) > 1";
+        let scoped = manager.apply_scopes_to_sql(sql).unwrap();
+        assert!(scoped.contains("WHERE (a = 1 OR b = 1) AND (c = 1 OR d = 1)"));
+        assert!(
+            scoped.contains("HAVING (SUM(a) > 1 OR SUM(b) > 1) AND (SUM(c) > 1 OR SUM(d) > 1)")
+        );
     }
 
     #[test]

@@ -1,6 +1,7 @@
 #![cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
 
 use super::error::{Result, SqlxError};
+use crate::util::grouped_and;
 use sqlparser::ast::*;
 use sqlx_data_params::{FilterOperator, FilterValue};
 use std::sync::Arc;
@@ -406,18 +407,11 @@ where
     ]
     .into_iter()
     .flatten()
-    .reduce(|acc, expr| grouped_and(acc, expr))
-    .map(|expr| {
-        if select.selection.is_some() && contains_or(&expr) {
-            Expr::Nested(Box::new(expr))
-        } else {
-            expr
-        }
-    });
+    .reduce(grouped_and);
 
     if let Some(combined) = dynamic_where {
         select.selection = match select.selection.take() {
-            Some(existing) => Some(and(existing, combined)),
+            Some(existing) => Some(grouped_and(existing, combined)),
             None => Some(combined),
         };
     }
@@ -574,7 +568,7 @@ fn lte(col: &str, rhs: Expr) -> Expr {
 #[inline]
 fn like(col: &str, rhs: Expr, negated: bool) -> Expr {
     let escape_char = if cfg!(feature = "mysql") {
-        None  // MySQL doesn't need ESCAPE clause
+        None // MySQL doesn't need ESCAPE clause
     } else {
         Some(Value::SingleQuotedString("\\".to_string())) // PostgreSQL/SQLite needs ESCAPE
     };
@@ -582,7 +576,7 @@ fn like(col: &str, rhs: Expr, negated: bool) -> Expr {
         negated,
         expr: Box::new(id(col)),
         pattern: Box::new(rhs),
-        escape_char,  // Safe: escapes % and _ automatically
+        escape_char, // Safe: escapes % and _ automatically
         any: false,
     }
 }
@@ -648,44 +642,10 @@ fn or(left: Expr, right: Expr) -> Expr {
     bin(BinaryOperator::Or, left, right)
 }
 
-// Helper function to wrap expressions that contain OR operations in parentheses
-// when they need to be combined with AND to ensure correct precedence
-#[inline]
-fn grouped_and(left: Expr, right: Expr) -> Expr {
-    let left_has_or = contains_or(&left);
-    let right_has_or = contains_or(&right);
-
-    let left_grouped = if left_has_or {
-        Expr::Nested(Box::new(left))
-    } else {
-        left
-    };
-
-    let right_grouped = if right_has_or {
-        Expr::Nested(Box::new(right))
-    } else {
-        right
-    };
-
-    bin(BinaryOperator::And, left_grouped, right_grouped)
-}
-
-// Check if an expression contains OR operations that need grouping
-fn contains_or(expr: &Expr) -> bool {
-    match expr {
-        Expr::BinaryOp {
-            op: BinaryOperator::Or,
-            ..
-        } => true,
-        Expr::BinaryOp { left, right, .. } => contains_or(left) || contains_or(right),
-        _ => false,
-    }
-}
-
 #[inline]
 fn like_expr(col_expr: Expr, pattern_expr: Expr) -> Expr {
     let escape_char = if cfg!(feature = "mysql") {
-        None  // MySQL doesn't need ESCAPE clause
+        None // MySQL doesn't need ESCAPE clause
     } else {
         Some(Value::SingleQuotedString("\\".to_string())) // PostgreSQL/SQLite needs ESCAPE
     };
@@ -790,6 +750,21 @@ mod tests {
 
         // Verify the exact SQL structure
         assert_eq!(result_sql, "SELECT * FROM users WHERE age > $1");
+    }
+
+    #[test]
+    fn filter_applies_to_both_branches_of_existing_disjunction() {
+        let params = ParamsBuilder::new()
+            .filter()
+            .is_null("archived_at")
+            .done()
+            .build();
+        let sql = "SELECT id FROM items WHERE a = 1 OR b = 1";
+        let built = build_dynamic_sql(sql, &params, vec![]).unwrap();
+        assert_eq!(
+            built.sql.as_str(),
+            "SELECT id FROM items WHERE (a = 1 OR b = 1) AND archived_at IS NULL"
+        );
     }
 
     #[test]
