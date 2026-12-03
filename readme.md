@@ -320,7 +320,7 @@ For MySQL, use backticks and choose names without backslashes. The filter and se
 matches each supplied name exactly, including qualification and case.
 
 ### 2. Cursor Pagination (Infinite Scroll)
-Best for high-performance feeds. Supports `after`, `before` based on specific fields.
+Cursor pages default to 20 items. The query fetches one extra row to detect the next page. A page size of zero requests one item. Invalid continuation tokens return an error.
 
 ```rust
 use sqlx_data::{Cursor, ParamsBuilder};
@@ -510,12 +510,12 @@ ORDER BY name
 
 ## Batch Operations
 
-Efficient bulk inserts:
+Supply one `VALUES` row of placeholders. The macro repeats that row for each tuple in the collection and preserves the upsert and `RETURNING` clauses. Use scalar arguments for `INSERT ... SELECT`.
 
 ```rust
 #[repo]
 trait UserRepo {
-    #[dml("INSERT INTO users (name, email, age) VALUES")]
+    #[dml("INSERT INTO users (name, email, age) VALUES (?, ?, ?)")]
     async fn insert_batch(&self, rows: Vec<(String, String, u8)>) -> Result<QueryResult>;
 }
 
@@ -528,28 +528,6 @@ let users = vec![
 
 repo.insert_batch(users).await?;
 ```
-
-**Generated Code:**
-```rust
-// The macro generates this optimized batch insert method:
-async fn insert_batch_query(&self, rows: Vec<(String, String, u8)>) -> Result<QueryResult> {
-    if rows.is_empty() {
-        return Ok(QueryResult::default());
-    }
-
-    // Uses SQLx's efficient QueryBuilder with push_values
-    let mut qb = sqlx::QueryBuilder::new("INSERT INTO users (name, email, age) ");
-    qb.push_values(rows, |mut b, tuple| {
-        b.push_bind(tuple.0)    // name
-         .push_bind(tuple.1)    // email
-         .push_bind(tuple.2);   // age
-    });
-
-    qb.build().execute(self.get_pool()).await
-}
-```
-
-**Performance:** Inserts 1000 rows in ~50ms vs ~2000ms with individual inserts
 
 ---
 
