@@ -566,7 +566,7 @@ impl MultiRowInsertGenerator {
     fn build_execution(context: &GenerationContext) -> syn::Result<TokenStream> {
         let fetch_call = &context.fetch_call;
         Ok(match context.fetch_method {
-            FetchMethod::Execute => quote! { qb.build().execute(self.get_pool()).await },
+            FetchMethod::Execute => quote! { qb.build()#fetch_call.await },
             _ => match context.query_type {
                 QueryType::QueryScalar => quote! { qb.build_query_scalar()#fetch_call.await },
                 QueryType::QueryAs => quote! { qb.build_query_as()#fetch_call.await },

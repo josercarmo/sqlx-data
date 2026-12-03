@@ -524,6 +524,23 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "tests/migrations")]
+    async fn batch_insert_rolls_back_with_transaction(pool: Pool) {
+        let repo = TestBatchInsertApp { pool };
+        let initial_count = repo.count_users().await.unwrap();
+        let mut tx = repo.pool.begin().await.unwrap();
+        let rows = vec![(42, "Alice".into(), "alice@example.test".into(), 28, None)];
+
+        let result = repo
+            .insert_users_batch_with_transaction(rows, &mut tx)
+            .await
+            .unwrap();
+        assert_eq!(result.rows_affected(), 1);
+        tx.rollback().await.unwrap();
+
+        assert_eq!(repo.count_users().await.unwrap(), initial_count);
+    }
+
+    #[sqlx::test(migrations = "tests/migrations")]
     async fn test_insert_users_reordered(pool: Pool) {
         let repo = TestBatchInsertApp { pool };
 
