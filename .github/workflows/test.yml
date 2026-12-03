@@ -38,4 +38,17 @@ jobs:
             esac
           done
       - name: Test library and backend
-        run: cargo test -p sqlx-data -p sqlx-data-params -p sqlx-data-macros -p sqlx-data-parser -p sqlx-data-integration -p "${{ matrix.package }}" --features "sqlx-data/${{ matrix.backend }},sqlx-data/json"
+        run: cargo test -p sqlx-data -p sqlx-data-params -p sqlx-data-macros -p sqlx-data-parser -p sqlx-data-integration -p "${{ matrix.package }}" --features "sqlx-data/${{ matrix.backend }},sqlx-data/json,${{ matrix.package }}/json"
+      - name: Run SQLite example
+        if: matrix.backend == 'sqlite'
+        run: cargo run -p hello-world
+      - name: Check Axum example
+        if: matrix.backend == 'postgres'
+        env:
+          DATABASE_URL: postgres://test:test@127.0.0.1:5432/axum_example
+        run: |
+          docker compose exec -T postgres-test createdb -U test axum_example
+          for migration in examples/axum-crud-api/migrations/*.sql; do
+            docker compose exec -T postgres-test psql -v ON_ERROR_STOP=1 -U test -d axum_example < "$migration"
+          done
+          cargo check -p axumlive
