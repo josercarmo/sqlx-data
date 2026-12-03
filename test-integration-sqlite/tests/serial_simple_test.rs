@@ -26,6 +26,23 @@ mod tests {
         migrations = "tests/migrations",
         fixtures(path = "fixtures", scripts("users"))
     )]
+    async fn in_filter_binds_values_past_255(pool: Pool) -> Result<()> {
+        let repo = TestUserRepo { pool: &pool };
+        let ids = (1001..=1256).chain([3, 9]);
+        let params = ParamsBuilder::new()
+            .filter().in_values("id", ids).done()
+            .sort().asc("id").done()
+            .serial().page(1, 10).done().build();
+        let page = repo.find_all_builder(params).await?;
+        assert_eq!(page.data.iter().map(|user| user.id).collect::<Vec<_>>(), [3, 9]);
+        assert_eq!(page.total_items, 2);
+        Ok(())
+    }
+
+    #[sqlx::test(
+        migrations = "tests/migrations",
+        fixtures(path = "fixtures", scripts("users"))
+    )]
     async fn not_in_excludes_the_listed_ids(pool: Pool) -> Result<()> {
         let repo = TestUserRepo { pool: &pool };
         let params = ParamsBuilder::new()

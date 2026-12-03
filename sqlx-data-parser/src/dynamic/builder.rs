@@ -64,10 +64,14 @@ fn process_query(
     params: &sqlx_data_params::Params,
     bind_values: &mut Vec<FilterValue>,
 ) -> Result<()> {
-    let mut next_placeholder = make_generator(bind_values.len() as u8);
     let mut bind = |v: &FilterValue| {
         bind_values.push(v.clone());
-        Ok(value_expr(Value::Placeholder(next_placeholder())))
+        let placeholder = if cfg!(feature = "mysql") {
+            crate::PLACEHOLDER().to_owned()
+        } else {
+            format!("{}{}", crate::PLACEHOLDER(), bind_values.len())
+        };
+        Ok(value_expr(Value::Placeholder(placeholder)))
     };
 
     // Process the SetExpr recursively - could be SELECT, UNION, subquery, etc.
@@ -484,30 +488,6 @@ where
 /// Build count SQL from raw SQL string - delegates to count module
 pub fn build_count_query_from_sql(sql: &str) -> Result<Arc<String>> {
     super::count::build_count_query_from_sql(sql).map_err(|e| e.into())
-}
-
-fn make_generator(start: u8) -> impl FnMut() -> String {
-    #[allow(unused_variables)]
-    #[allow(unused_mut)]
-    let mut n = start + 1;
-    move || {
-        #[cfg(feature = "mysql")]
-        {
-            crate::PLACEHOLDER().to_string()
-        }
-        #[cfg(any(feature = "postgres", feature = "sqlite"))]
-        {
-            let s = format!("{}{}", crate::PLACEHOLDER(), n);
-            n += 1;
-            s
-        }
-        #[cfg(not(any(feature = "sqlite", feature = "postgres", feature = "mysql")))]
-        {
-            let s = format!("{}{}", crate::PLACEHOLDER(), n);
-            n += 1;
-            s
-        }
-    }
 }
 
 #[inline]
