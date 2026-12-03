@@ -148,17 +148,18 @@ pub mod filters {
 
 pub use filters::*;
 
-// Macro for compile-time only SQL validation
+/// Type-checks generated SQL without executing it.
+///
+/// The body must compile in every build profile.
+///
+/// ```compile_fail
+/// sqlx_data::compile_time_only!(let _: u32 = "invalid");
+/// ```
 #[macro_export]
 macro_rules! compile_time_only {
     ($($code:tt)*) => {
-        // Only include in debug builds for compile-time validation
-        #[cfg(debug_assertions)]
-        {
-            // Check that the code compiles without executing it
-            if false {
-                $($code)*;
-            }
+        if false {
+            $($code)*;
         }
     };
 }

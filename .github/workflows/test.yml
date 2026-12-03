@@ -39,6 +39,11 @@ jobs:
           done
       - name: Test library and backend
         run: cargo test -p sqlx-data -p sqlx-data-params -p sqlx-data-macros -p sqlx-data-parser -p sqlx-data-integration -p "${{ matrix.package }}" --features "sqlx-data/${{ matrix.backend }},sqlx-data/json,${{ matrix.package }}/json"
+      - name: Check validation with debug assertions disabled
+        if: matrix.backend == 'sqlite'
+        env:
+          RUSTDOCFLAGS: -C debug-assertions=no
+        run: cargo test --doc -p sqlx-data --features sqlite,json -- compile_time_only
       - name: Run SQLite example
         if: matrix.backend == 'sqlite'
         run: cargo run -p hello-world

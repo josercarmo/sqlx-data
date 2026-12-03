@@ -613,7 +613,9 @@ trait UserRepo {
 ---
 
 ### Unchecked Queries
-Bypass compile-time verification for complex queries or DDL:
+Checked queries need a migrated database via `DATABASE_URL` in both debug and release builds. For offline builds, commit the metadata from `cargo sqlx prepare` and set `SQLX_OFFLINE=true`.
+
+Use `unchecked` to skip SQLx verification for an individual query.
 
 ```rust
 #[repo]
