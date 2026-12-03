@@ -28,6 +28,28 @@ trait UserRepo {
 mod tests {
     use super::*;
 
+    #[sqlx::test]
+    async fn cursor_limits_bound_rows_read_from_sqlite(pool: Pool) -> Result<(), sqlx::Error> {
+        let first = || ParamsBuilder::new().sort().asc("id").done().cursor().first_page().done();
+        for (params, expected_rows) in [
+            (first().build(), 21),
+            (first().limit(0).build(), 2),
+            (first().limit(u32::MAX).build(), 32),
+            (ParamsBuilder::new().limit(0).build(), 0),
+        ] {
+            let sql = sqlx_data::build_dynamic_sql(
+                "WITH RECURSIVE ids(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM ids WHERE id < 32) SELECT id FROM ids",
+                &params,
+                vec![],
+            )?;
+            let rows = sqlx::query(sqlx::AssertSqlSafe(sql.sql))
+                .fetch_all(&pool)
+                .await?;
+            assert_eq!(rows.len(), expected_rows);
+        }
+        Ok(())
+    }
+
     #[sqlx::test(
         migrations = "tests/migrations",
         fixtures(path = "fixtures", scripts("users"))

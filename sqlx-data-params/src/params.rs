@@ -16,6 +16,28 @@ pub struct Params {
 }
 
 impl Params {
+    pub(crate) const DEFAULT_PAGE_SIZE: u32 = 20;
+
+    pub(crate) fn page_size(&self) -> u32 {
+        if let Some(limit) = &self.limit {
+            return limit.0.max(1);
+        }
+        match &self.pagination {
+            Some(Pagination::Serial(serial)) => serial.limit(),
+            Some(Pagination::Slice(slice)) => slice.limit(),
+            _ => Self::DEFAULT_PAGE_SIZE,
+        }
+    }
+
+    /// Maximum rows to fetch, including the extra row used to detect the next page.
+    pub fn fetch_limit(&self) -> Option<u64> {
+        if self.pagination.is_some() {
+            Some(u64::from(self.page_size()) + u64::from(self.limit_plus_one()))
+        } else {
+            self.limit.as_ref().map(|limit| u64::from(limit.0))
+        }
+    }
+
     /// Column names referenced by filters and search.
     pub fn filter_and_search_fields(&self) -> impl Iterator<Item = &str> {
         let filters = self

@@ -11,7 +11,7 @@ impl Default for SliceParams {
     fn default() -> Self {
         Self {
             page: 1,
-            page_size: 20,
+            page_size: Params::DEFAULT_PAGE_SIZE,
             disable_total_count: true,
         }
     }

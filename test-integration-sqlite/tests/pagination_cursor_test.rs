@@ -71,6 +71,24 @@ mod tests {
         migrations = "tests/migrations",
         fixtures(path = "fixtures", scripts("users"))
     )]
+    async fn zero_cursor_limit_uses_one_row_per_page(pool: Pool) -> Result<()> {
+        let repo = TestUserRepo { pool: &pool };
+        let params = ParamsBuilder::new()
+            .sort().asc("id").done()
+            .cursor().first_page().done()
+            .limit(0).build();
+        let page = repo.find_all(params).await?;
+        assert_eq!(page.per_page, 1);
+        assert_eq!(page.data.len(), 1);
+        assert!(page.has_next);
+        assert!(page.next_cursor.is_some());
+        Ok(())
+    }
+
+    #[sqlx::test(
+        migrations = "tests/migrations",
+        fixtures(path = "fixtures", scripts("users"))
+    )]
     async fn backward_cursor_round_trip(pool: Pool) -> Result<()> {
         let repo = TestUserRepo { pool: &pool };
         let cursor = || ParamsBuilder::new().sort().asc("id").done().limit(2).cursor();

@@ -45,11 +45,9 @@ pub struct Cursor<T> {
 }
 
 impl<T> Serial<T> {
-    const DEFAULT_LIMIT: u32 = 20;
-
     pub fn new(data: Vec<T>, params: &crate::Params, total_elements: i64) -> Self {
         let Some(crate::pagination::Pagination::Serial(serial)) = &params.pagination else {
-            let default_size = Self::page_size(params);
+            let default_size = params.page_size();
             // Will never reach here...
             return Self {
                 data,
@@ -60,7 +58,7 @@ impl<T> Serial<T> {
             };
         };
 
-        let size = serial.limit().max(1);
+        let size = params.page_size();
         let total_pages = Self::calculate_total_pages(total_elements, size);
 
         Self {
@@ -82,23 +80,11 @@ impl<T> Serial<T> {
             .and_then(|pages| u32::try_from(pages.max(0)).ok())
             .unwrap_or(1)
     }
-
-    #[inline]
-    fn page_size(params: &crate::Params) -> u32 {
-        params
-            .limit
-            .as_ref()
-            .map(|l| l.0)
-            .unwrap_or(Self::DEFAULT_LIMIT)
-            .max(1)
-    }
 }
 
 impl<T> Slice<T> {
-    const DEFAULT_LIMIT: u32 = 20;
-
     pub fn new(mut data: Vec<T>, params: &crate::Params, total_elements: i64) -> Self {
-        let size = Self::page_size(params);
+        let size = params.page_size();
         let has_next = Self::trim_to_page(&mut data, size);
 
         if let Some(crate::pagination::Pagination::Slice(slice)) = &params.pagination {
@@ -128,16 +114,6 @@ impl<T> Slice<T> {
     }
 
     #[inline]
-    fn page_size(params: &crate::Params) -> u32 {
-        params
-            .limit
-            .as_ref()
-            .map(|l| l.0)
-            .unwrap_or(Self::DEFAULT_LIMIT)
-            .max(1)
-    }
-
-    #[inline]
     fn page_offset(params: &crate::Params, size: u32) -> u32 {
         params
             .offset
@@ -161,8 +137,6 @@ impl<T> Slice<T> {
 }
 
 impl<T: crate::CursorSecureExtract> Cursor<T> {
-    const DEFAULT_LIMIT: u32 = 20;
-
     pub fn new(mut data: Vec<T>, params: &crate::Params) -> Result<Self> {
         // Extract sorting params - cursor pagination requires ORDER BY
         let sort = params.sort_by.as_ref().ok_or_else(|| {
@@ -177,7 +151,7 @@ impl<T: crate::CursorSecureExtract> Cursor<T> {
         };
 
         let is_backward = cursor.direction == Some(crate::cursor::CursorDirection::Before);
-        let requested_limit = Self::page_size(params);
+        let requested_limit = params.page_size();
         
         let has_more = data.len() > requested_limit as usize;
         
@@ -204,15 +178,5 @@ impl<T: crate::CursorSecureExtract> Cursor<T> {
             next_cursor,
             prev_cursor,
         })
-    }
-
-    #[inline]
-    fn page_size(params: &crate::Params) -> u32 {
-        params
-            .limit
-            .as_ref()
-            .map(|l| l.0)
-            .unwrap_or(Self::DEFAULT_LIMIT)
-            .max(1)
     }
 }

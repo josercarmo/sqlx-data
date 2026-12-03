@@ -490,14 +490,13 @@ pub trait CursorSecureExtract {
 
 impl IntoParams for CursorParams {
     fn into_params(self) -> Params {
-        let per_page = 20; // Default value
         let pagination = crate::pagination::Pagination::Cursor(self);
         Params {
             filters: None,
             search: None,
             sort_by: None,
             pagination: Some(pagination),
-            limit: Some(crate::pagination::LimitParam(per_page)),
+            limit: Some(crate::pagination::LimitParam(Params::DEFAULT_PAGE_SIZE)),
             offset: None,
         }
     }

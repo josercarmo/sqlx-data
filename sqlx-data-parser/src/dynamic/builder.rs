@@ -118,14 +118,9 @@ fn process_query(
     // ----------------------------------------------------------
     // LIMIT / OFFSET
     // ----------------------------------------------------------
-    let limit_expr = match &params.limit {
-        Some(limit) => {
-            let actual_limit = limit.0 + params.limit_plus_one();
-            let value = Value::Number(actual_limit.to_string(), false);
-            Some(value_expr(value))
-        }
-        None => None,
-    };
+    let limit_expr = params
+        .fetch_limit()
+        .map(|limit| value_expr(Value::Number(limit.to_string(), false)));
 
     let offset_expr = match &params.offset {
         Some(offset) => Some(Offset {
