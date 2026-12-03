@@ -314,9 +314,9 @@ params.validate_allowed_fields(&["users.name", "age", "name"])
 let result = repo.find_users(params).await?;
 ```
 
-Filter and search fields accept column names such as `name` and `users.name`.
+Filter, search, and sort fields accept column names such as `name` and `users.name`.
 Quote individual components in the database dialect for names containing spaces.
-For MySQL, use backticks and choose names without backslashes. The allowlist
+For MySQL, use backticks and choose names without backslashes. The filter and search allowlist
 matches each supplied name exactly, including qualification and case.
 
 ### 2. Cursor Pagination (Infinite Scroll)

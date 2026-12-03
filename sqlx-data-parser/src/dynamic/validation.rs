@@ -60,21 +60,21 @@ fn is_column_name(field: &str) -> bool {
 
 /// Validate dynamic field names and pagination before generating SQL.
 pub fn validate_fields(params: &Params) -> Result<()> {
-    for field in params.filter_and_search_fields() {
+    if let Some(sort) = &params.sort_by {
+        sort.validate_fields().map_err(|msg| {
+            SqlxError::InvalidArgument(format!("Sort validation failed: {msg}"))
+        })?;
+    }
+
+    let sort_fields = params
+        .sort_by
+        .iter()
+        .flat_map(|sort| sort.sorts().iter().map(|field| field.field.as_str()));
+    for field in params.filter_and_search_fields().chain(sort_fields) {
         if !is_column_name(field) {
             return Err(SqlxError::InvalidArgument(format!(
                 "Expected a column name, got {field:?}"
             )));
-        }
-    }
-
-    // Validate unsafe sort fields if present
-    // Security: Prevent SQL injection via unsafe sort fields
-    if let Some(sort_params) = &params.sort_by {
-        if sort_params.has_unsafe_fields() {
-            sort_params.validate_fields().map_err(|msg| {
-                SqlxError::InvalidArgument(format!("Sort validation failed: {}", msg))
-            })?;
         }
     }
 
@@ -96,6 +96,17 @@ pub fn validate_fields(params: &Params) -> Result<()> {
 mod tests {
     use super::*;
     use sqlx_data_params::{CursorDirection, CursorParams, FilterValue, IntoParams, ParamsBuilder};
+
+    #[test]
+    fn sorting_accepts_column_names_and_rejects_expressions() {
+        for (field, valid) in [("users.name", true), ("LOWER(name)", false)] {
+            let params = sqlx_data_params::SortingParams::new()
+                .asc(field.to_owned())
+                .into_params();
+            let result = crate::build_dynamic_sql("SELECT name FROM users", &params, vec![]);
+            assert_eq!(result.is_ok(), valid, "{field}");
+        }
+    }
 
     #[test]
     fn test_validate_fields_with_safe_sorts() {
