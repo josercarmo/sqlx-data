@@ -150,6 +150,10 @@ impl<T: crate::CursorSecureExtract> Cursor<T> {
             return Err(crate::cursor::CursorError::decode_error("Cursor params is not present").into());
         };
 
+        if let Some(error) = cursor.error() {
+            return Err(crate::CursorError::decode_error(error).into());
+        }
+
         let is_backward = cursor.direction == Some(crate::cursor::CursorDirection::Before);
         let requested_limit = params.page_size();
         

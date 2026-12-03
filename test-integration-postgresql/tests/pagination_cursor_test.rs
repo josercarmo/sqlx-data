@@ -194,29 +194,22 @@ mod tests {
         assert_eq!(page.per_page, 3);
     }
 
-    #[sqlx::test(
-        migrations = "tests/migrations",
-        fixtures(path = "fixtures", scripts("users"))
-    )]
-    async fn test_cursor_invalid_from_encoded(pool: Pool) {
+    #[sqlx::test(migrations = "tests/migrations")]
+    async fn invalid_cursor_tokens_are_rejected_on_an_empty_table(pool: Pool) {
+        use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+
         let repo = TestUserRepo { pool: &pool };
-
-        let params = ParamsBuilder::new()
-            .sort()
-            .asc("id")
-            .done()
-            .cursor()
-            .next_cursor::<User>("invalid-cursor-string")
-            .done()
-            .limit(3)
-            .build();
-
-        // Should work fine with default cursor (warns but doesn't crash)
-        let page = repo.find_all(params).await.unwrap();
-
-        // Should return first page with default cursor behavior
-        assert!(!page.data.is_empty());
-        assert_eq!(page.per_page, 3);
+        let cursor = || ParamsBuilder::new().sort().asc("id").done().cursor();
+        let empty_token = URL_SAFE_NO_PAD.encode(r#"{"entries":[]}"#);
+        for token in ["invalid-cursor-string", &empty_token] {
+            for params in [
+                cursor().next_cursor::<User>(token).done().build(),
+                cursor().prev_cursor::<User>(token).done().build(),
+            ] {
+                let error = repo.find_all(params).await.unwrap_err();
+                assert!(matches!(error, sqlx::Error::InvalidArgument(ref msg) if msg.contains("Cursor decode failed")));
+            }
+        }
     }
 
     #[sqlx::test(

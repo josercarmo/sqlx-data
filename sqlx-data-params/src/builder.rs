@@ -822,12 +822,11 @@ impl<P> CursorBuilder<P, Initial> {
         let token = token.into();
 
         let cursor = match T::decode(&token) {
-            Ok(decoded_values) => {
-                CursorParams::from_values(decoded_values, direction)
+            Ok(values) if values.is_empty() => {
+                CursorParams::with_error(direction, "Cursor token has no values")
             }
-            Err(e) => {
-                CursorParams::with_error(direction, e.to_string())
-            }
+            Ok(values) => CursorParams::from_values(values, direction),
+            Err(e) => CursorParams::with_error(direction, e.to_string()),
         };
 
         CursorBuilder {

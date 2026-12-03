@@ -78,8 +78,10 @@ pub fn validate_fields(params: &Params) -> Result<()> {
         }
     }
 
-    // Security: Prevent DoS attacks via oversized cursors
     if let Some(Pagination::Cursor(cursor_params)) = &params.pagination {
+        if let Some(error) = cursor_params.error() {
+            return Err(SqlxError::InvalidArgument(format!("Cursor decode failed: {error}")));
+        }
         if cursor_params.values().len() > MAX_CURSOR_FIELDS {
             return Err(SqlxError::InvalidArgument(format!(
                 "Cursor too large: {} fields (max {})",

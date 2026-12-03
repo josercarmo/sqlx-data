@@ -345,13 +345,6 @@ where
     if let Some(sqlx_data_params::Pagination::Cursor(cursor)) = &params.pagination
         && !cursor.is_empty()
     {
-        // Check if cursor has decode error
-        if cursor.has_error() {
-            return Err(invalid_argument(format!(
-                "Cursor decode failed: {}",
-                cursor.error().unwrap_or("unknown error")
-            )));
-        }
         let sort_by = params.sort_by.as_ref().ok_or_else(|| {
             invalid_argument("Cursor pagination requires ORDER BY clause to be defined in sort_by")
         })?;
