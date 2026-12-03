@@ -98,7 +98,9 @@ mod tests {
             ("SELECT MAX(value) FROM samples WHERE value < 0", 1),
         ] {
             let sql = sqlx_data::build_count_query_from_sql(query)?;
-            let count: i64 = sqlx::query_scalar(&sql).fetch_one(&mut *conn).await?;
+            let count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+                .fetch_one(&mut *conn)
+                .await?;
             assert_eq!(count, expected, "{query}");
         }
         Ok(())

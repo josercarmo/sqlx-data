@@ -26,6 +26,11 @@ Before starting, ensure you have the following installed:
 
 ## 🏁 Getting Started
 
-You can run the entire application (App + Database) using a single command.
+From this example directory, prepare the database before compiling. SQLx checks the repository queries against its schema.
 
-DATABASE_URL="postgres://user:password@localhost:5432/simple_api" cargo run
+```sh
+docker compose up -d --wait
+export DATABASE_URL=postgres://user:password@localhost:5432/simple_api
+docker compose exec -T db psql -v ON_ERROR_STOP=1 -U user -d simple_api < migrations/0001_users_table.sql
+cargo run -p axumlive
+```

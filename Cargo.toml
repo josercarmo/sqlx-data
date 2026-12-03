@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
 members = [
+    "examples/hello-world",
+    "examples/axum-crud-api",
     "sqlx-data",
     "sqlx-data-macros",
     "sqlx-data-params",
@@ -15,7 +17,7 @@ default-members = ["sqlx-data"]
 [workspace.package]
 version = "0.1.5"
 edition = "2024"
-rust-version = "1.75"
+rust-version = "1.94"
 authors = ["Jose Carmo <jose.rcarmo@gmail.com>"]
 license = "MIT"
 repository = "https://github.com/josercarmo/sqlx-data"
@@ -25,7 +27,7 @@ description = "Zero-boilerplate Repository Pattern for modern Rust applications.
 keywords = ["sqlx", "repository", "orm", "macros", "pagination"]
 
 [workspace.dependencies]
-sqlx = { version = "0.8", default-features = false }
+sqlx = { version = "0.9", default-features = false }
 serde = { version = "1.0", default-features = false, features = ["derive","std"] }
 serde_json = { version = "1.0", default-features = false, features = ["std"] }
 log = "0.4"
@@ -42,10 +44,7 @@ dashmap = "6.1"
 ahash = "0.8"
 futures = { version = "0.3" }
 thiserror = "2.0.17"
-# jiff-sqlx on crates.io depends on jiff with default-features = false but still uses `?` into
-# `Box<dyn std::error::Error>`; enabling `std` on jiff restores `std::error::Error` for `jiff::Error`.
-jiff = { version = "0.2.24", default-features = false, features = ["std"] }
-jiff-sqlx = { version = "0.1.1", default-features = false }
+jiff-sqlx = { version = "0.2", default-features = false }
 sqlx-data = { version = "0.1.0", path = "sqlx-data" }
 sqlx-data-params = { version = "0.1.0", path = "sqlx-data-params" }
 sqlx-data-parser = { version = "0.1.0", path = "sqlx-data-parser" }

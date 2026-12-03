@@ -22,6 +22,28 @@
 pub use sqlx_data_macros::{dml, repo, repo as repository, generate_versions};
 
 pub mod macros {
+    /// Adapts SQLx's inferred numeric scalar to an optional repository result.
+    #[doc(hidden)]
+    pub trait OptionalScalar {
+        type Value;
+        fn into_optional_scalar(self) -> Option<Self::Value>;
+    }
+
+    impl<T> OptionalScalar for Option<T> {
+        type Value = T;
+        fn into_optional_scalar(self) -> Option<T> {
+            self
+        }
+    }
+
+    // Autoref selects this implementation when SQLx infers a non-null numeric column.
+    impl<T: Copy> OptionalScalar for &T {
+        type Value = T;
+        fn into_optional_scalar(self) -> Option<T> {
+            Some(*self)
+        }
+    }
+
     pub use sqlx_data_macros::{dml, repo, repo as repository, generate_versions};
 }
 

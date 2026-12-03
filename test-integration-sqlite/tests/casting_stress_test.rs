@@ -3,6 +3,15 @@ use sqlx_data::{Pool, Result, dml, repo};
 // Repository trait with extensive casting stress tests
 #[repo]
 trait CastingStressRepo {
+    #[dml("SELECT narrow FROM scalar_widths WHERE id = ?")]
+    async fn find_narrow(&self, id: i64) -> Result<Option<u64>>;
+
+    #[dml("SELECT narrow FROM scalar_widths ORDER BY id")]
+    async fn all_narrow(&self) -> Result<Vec<Option<u64>>>;
+
+    #[dml("SELECT wide FROM scalar_widths ORDER BY id")]
+    async fn all_wide(&self) -> Result<Vec<Option<u64>>>;
+
     // ===============================================
     // MATHEMATICAL FUNCTION STRESS TESTS
     // ===============================================
@@ -279,6 +288,21 @@ impl CastingStressRepo for CastingStressApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[sqlx::test(migrations = "tests/migrations")]
+    async fn optional_integers_preserve_nulls_and_widths(pool: Pool) -> Result<()> {
+        sqlx::query("INSERT INTO scalar_widths VALUES (1, 42, 5000000000), (2, NULL, 6)")
+            .execute(&pool)
+            .await?;
+        let repo = CastingStressApp { pool };
+
+        assert_eq!(repo.find_narrow(1).await?, Some(42));
+        assert_eq!(repo.find_narrow(2).await?, None);
+        assert_eq!(repo.find_narrow(3).await?, None);
+        assert_eq!(repo.all_narrow().await?, [Some(42), None]);
+        assert_eq!(repo.all_wide().await?, [Some(5_000_000_000), Some(6)]);
+        Ok(())
+    }
 
     #[sqlx::test(migrations = "tests/migrations")]
     async fn test_mathematical_functions(pool: Pool) {

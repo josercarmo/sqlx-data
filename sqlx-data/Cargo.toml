@@ -2,6 +2,7 @@
 name = "sqlx-data"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -40,8 +41,8 @@ ipnet = [ "sqlx-data-macros/ipnet", "sqlx-data-params/ipnet"]
 ipnetwork = [ "sqlx-data-macros/ipnetwork", "sqlx-data-params/ipnetwork"]
 bit-vec = [ "sqlx-data-macros/bit-vec", "sqlx-data-params/bit-vec"]
 mac_address = [ "sqlx-data-macros/mac_address", "sqlx-data-params/mac_address"]
-tls-native = ["sqlx-data-macros/tls-native-tls"]
-tls-rustls = ["sqlx-data-macros/tls-rustls"]
+tls-native = ["sqlx-data-integration/tls-native-tls"]
+tls-rustls = ["sqlx-data-integration/tls-rustls"]
 
 [package.metadata.cargo-machete]
 ignored = ["sqlx-data-parser"]

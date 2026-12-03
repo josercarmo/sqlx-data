@@ -16,95 +16,20 @@ type Json = sqlx_data_integration::Json<sqlx_data_integration::JsonValue>;
 #[cfg(not(feature = "json"))]
 type Json = String;
 
-fn bind_filter_values<'q, DB>(values: &'q [FilterValue]) -> Result<DbArguments<'q>>
-where
-    DB: Database,
-    FilterValue: Encode<'q, DB> + Type<DB>,
-{
+fn bind_filter_values(values: &[FilterValue]) -> Result<DbArguments<'static>> {
     let mut args = DbArguments::default();
-
-    for v in values {
-        match v {
-            FilterValue::String(s) => args.add(s).map_err(|e| {
-                SqlxError::Encode(format!("Failed to bind FilterValue: {}", e).into())
-            })?,
-
-            FilterValue::Int(i) => args.add(*i).map_err(|e| {
-                SqlxError::Encode(format!("Failed to bind FilterValue: {}", e).into())
-            })?,
-
-            #[cfg(any(feature = "sqlite", feature = "postgres"))]
-            FilterValue::UInt(u) => args.add(*u as i64).map_err(|e| {
-                SqlxError::Encode(format!("Failed to bind FilterValue: {}", e).into())
-            })?,
-
-            #[cfg(feature = "mysql")]
-            FilterValue::UInt(u) => args.add(*u).map_err(|e| {
-                SqlxError::Encode(format!("Failed to bind FilterValue: {}", e).into())
-            })?,
-
-            #[cfg(any(feature = "sqlite", feature = "mysql"))]
-            FilterValue::Bool(b) => args.add(*b as i64).map_err(|e| {
-                SqlxError::Encode(format!("Failed to bind FilterValue: {}", e).into())
-            })?,
-
-            FilterValue::Float(f) => args.add(*f).map_err(|e| {
-                SqlxError::Encode(format!("Failed to bind FilterValue: {}", e).into())
-            })?,
-
-            FilterValue::Null => args.add::<Option<i32>>(None).map_err(|e| {
-                SqlxError::Encode(format!("Failed to bind FilterValue: {}", e).into())
-            })?,
-
-            FilterValue::Array(_) => {
-                return Err(SqlxError::Encode("Array binding not supported".into()));
-            }
-
-            // Fallback
-            _ => args.add(v).map_err(|e| {
-                SqlxError::Encode(format!("Failed to bind FilterValue: {}", e).into())
-            })?,
-        }
+    args.reserve(values.len(), 0);
+    for value in values {
+        args.add(value).map_err(SqlxError::Encode)?;
     }
-
     Ok(args)
 }
 
-/// Direct SQLx integration for FilterValue.
-///
-/// Allows using FilterValue directly in SQLx queries:
-/// ```rust,no_run
-/// use sqlx_data_params::FilterValue;
-/// let filter = FilterValue::Int(42);
-/// // sqlx::query("SELECT * FROM users WHERE id = ?").bind(&filter);
-/// ```
-#[cfg(any(feature = "mysql", feature = "postgres"))]
-impl<'q> IntoArguments<'q, DB> for FilterValue {
+impl IntoArguments<DB> for FilterValue {
     #[allow(clippy::expect_used)]
-    fn into_arguments(self) -> DbArguments<'q> {
-        bind_filter_values::<DB>(&[self]).expect("unsupported argument in filter value.")
-    }
-}
-
-#[cfg(feature = "sqlite")]
-impl<'q> IntoArguments<'q, DB> for FilterValue {
-    #[allow(clippy::expect_used)]
-    fn into_arguments(self) -> DbArguments<'q> {
-        let mut args = DbArguments::default();
-
-        let result = match self {
-            FilterValue::String(s) => args.add(s),
-            FilterValue::Int(i) => args.add(i),
-            FilterValue::UInt(u) => args.add(u as i64),
-            FilterValue::Bool(b) => args.add(b as i64),
-            FilterValue::Float(f) => args.add(f),
-            FilterValue::Null => args.add::<Option<i32>>(None),
-            FilterValue::Array(_) => panic!("Array binding not supported"),
-            _ => args.add(self),
-        };
-
-        result.expect("Failed to bind FilterValue");
-        args
+    fn into_arguments(self) -> DbArguments<'static> {
+        bind_filter_values(std::slice::from_ref(&self))
+            .expect("unsupported argument in filter value")
     }
 }
 
@@ -114,7 +39,7 @@ impl FilterValue {
         DB: Database,
         FilterValue: Encode<'q, DB> + Type<DB>,
     {
-        bind_filter_values::<DB>(filters)
+        bind_filter_values(filters)
     }
 }
 
@@ -138,118 +63,91 @@ impl Params {
         &'q self,
         bind_values: &'q [FilterValue],
     ) -> impl Fn() -> Result<DbArguments<'q>> + 'q {
-        move || bind_filter_values::<DB>(bind_values)
+        move || bind_filter_values(bind_values)
     }
 }
 
-/// Enhanced Encode implementation with comprehensive type support for FilterValue.
-///
-/// Supports all SQLx-compatible types including UUID, DateTime, Decimal, Network types, etc.
-/// Each type is feature-gated and falls back to appropriate compatible types when features are disabled.
-impl<'q> Encode<'q, DB> for FilterValue
-where
-    String: Encode<'q, DB>,
-    i64: Encode<'q, DB>,
-    f64: Encode<'q, DB>,
-    bool: Encode<'q, DB>,
-    Vec<u8>: Encode<'q, DB>,
-    Json: Encode<'q, DB>,
-    Uuid: Encode<'q, DB>,
-    DateTime: Encode<'q, DB>,
-    NaiveDateTime: Encode<'q, DB>,
-    NaiveDate: Encode<'q, DB>,
-    NaiveTime: Encode<'q, DB>,
-    PrimitiveDateTime: Encode<'q, DB>,
-    Date: Encode<'q, DB>,
-    Time: Encode<'q, DB>,
-    Decimal: Encode<'q, DB>,
-    IpNet: Encode<'q, DB>,
-    IpNetwork: Encode<'q, DB>,
-    BitVec: Encode<'q, DB>,
-    BString: Encode<'q, DB>,
-    MacAddress: Encode<'q, DB>,
-{
-    fn encode_by_ref(&self, args: &mut DbArgumentBuffer<'q>) -> Result<IsNull, BoxDynError> {
-        match self {
-            // Basic types
-            FilterValue::String(s) => s.encode_by_ref(args),
-            FilterValue::Int(i) => i.encode_by_ref(args),
-            FilterValue::UInt(i) => (*i as i64).encode_by_ref(args),
-            FilterValue::Float(f) => f.encode_by_ref(args),
-            FilterValue::Bool(b) => b.encode_by_ref(args),
-            FilterValue::Blob(v) => v.encode_by_ref(args),
-            FilterValue::Null => Ok(IsNull::Yes),
-            FilterValue::Array(_) => unreachable!("Array not supported in bind"),
+// Drivers read produces() before encoding the parameter. Both operations must use
+// the same native type, including the integer representations selected per backend.
+macro_rules! impl_filter_encoding {
+    ($( $(#[$attr:meta])* $variant:pat => $native:expr ),+ $(,)?) => {
+        impl Encode<'_, DB> for FilterValue {
+            fn encode_by_ref(&self, buf: &mut DbArgumentBuffer<'_>) -> Result<IsNull, BoxDynError> {
+                match self {
+                    $( $(#[$attr])* $variant => Encode::<DB>::encode_by_ref($native, buf), )+
+                    FilterValue::Array(_) => Err("Array binding not supported".into()),
+                }
+            }
 
-            // JSON support
-            #[cfg(feature = "json")]
-            FilterValue::Json(s) => s.encode_by_ref(args),
-
-            // UUID support - native types
-            #[cfg(feature = "uuid")]
-            FilterValue::Uuid(uuid) => uuid.encode_by_ref(args),
-
-            // Chrono DateTime support
-            #[cfg(feature = "chrono")]
-            FilterValue::DateTimeChrono(dt) => dt.encode_by_ref(args),
-            #[cfg(feature = "chrono")]
-            FilterValue::NaiveDateTime(ndt) => ndt.encode_by_ref(args),
-            #[cfg(feature = "chrono")]
-            FilterValue::NaiveDate(nd) => nd.encode_by_ref(args),
-            #[cfg(feature = "chrono")]
-            FilterValue::NaiveTime(nt) => nt.encode_by_ref(args),
-
-            // Time crate support
-            #[cfg(all(feature = "time", not(feature = "chrono")))]
-            FilterValue::OffsetDateTime(odt) => odt.encode_by_ref(args),
-            #[cfg(all(feature = "time", not(feature = "chrono")))]
-            FilterValue::PrimitiveDateTime(pdt) => pdt.encode_by_ref(args),
-            #[cfg(all(feature = "time", not(feature = "chrono")))]
-            FilterValue::Date(date) => date.encode_by_ref(args),
-            #[cfg(all(feature = "time", not(feature = "chrono")))]
-            FilterValue::Time(time) => time.encode_by_ref(args),
-
-            #[cfg(all(feature = "jiff", not(feature = "chrono"), not(feature = "time")))]
-            FilterValue::DateTimeJiff(dt) => dt.encode_by_ref(args),
-            #[cfg(all(feature = "jiff", not(feature = "chrono"), not(feature = "time")))]
-            FilterValue::NaiveDateTime(ndt) => ndt.encode_by_ref(args),
-            #[cfg(all(feature = "jiff", not(feature = "chrono"), not(feature = "time")))]
-            FilterValue::NaiveDate(nd) => nd.encode_by_ref(args),
-            #[cfg(all(feature = "jiff", not(feature = "chrono"), not(feature = "time")))]
-            FilterValue::NaiveTime(nt) => nt.encode_by_ref(args),
-
-            // Decimal support
-            #[cfg(feature = "rust_decimal")]
-            FilterValue::Decimal(decimal) => decimal.encode_by_ref(args),
-            #[cfg(feature = "bigdecimal")]
-            FilterValue::Decimal(decimal) => decimal.encode_by_ref(args),
-
-            // Network types
-            // Note: SQLx only supports IpNet, not Ipv4Net/Ipv6Net directly
-            #[cfg(feature = "ipnet")]
-            FilterValue::IpNet(ipnet) => ipnet.encode_by_ref(args),
-            #[cfg(feature = "ipnet")]
-            FilterValue::Ipv4Net(ipv4) => IpNet::from(*ipv4).encode_by_ref(args),
-            #[cfg(feature = "ipnet")]
-            FilterValue::Ipv6Net(ipv6) => IpNet::from(*ipv6).encode_by_ref(args),
-            #[cfg(feature = "ipnetwork")]
-            FilterValue::IpNetwork(ipnet) => ipnet.encode_by_ref(args),
-
-            // Hardware address
-            #[cfg(feature = "mac_address")]
-            FilterValue::MacAddress(mac) => mac.encode_by_ref(args),
-
-            // Binary data types
-            #[cfg(feature = "bit-vec")]
-            FilterValue::BitVec(bits) => bits.encode_by_ref(args),
-            #[cfg(feature = "bstr")]
-            FilterValue::BStr(bstr) => bstr.as_bytes().encode_by_ref(args),
-
-            // Regular expressions (stored as string)
-            #[cfg(feature = "regexp")]
-            FilterValue::Regex(pattern) => pattern.encode_by_ref(args),
+            fn produces(&self) -> Option<TypeInfo> {
+                fn native_type<'q, T: Encode<'q, DB> + Type<DB>>(value: &T) -> TypeInfo {
+                    value.produces().unwrap_or_else(T::type_info)
+                }
+                match self {
+                    $( $(#[$attr])* $variant => Some(native_type($native)), )+
+                    FilterValue::Array(_) => None,
+                }
+            }
         }
     }
+}
+
+impl_filter_encoding! {
+    FilterValue::String(s) => s,
+    FilterValue::Int(i) => i,
+    #[cfg(feature = "mysql")]
+    FilterValue::UInt(u) => u,
+    #[cfg(not(feature = "mysql"))]
+    FilterValue::UInt(u) => &(*u as i64),
+    #[cfg(feature = "postgres")]
+    FilterValue::Bool(b) => b,
+    #[cfg(not(feature = "postgres"))]
+    FilterValue::Bool(b) => &i64::from(*b),
+    FilterValue::Float(f) => f,
+    FilterValue::Blob(bytes) => bytes,
+    FilterValue::Null => &None::<i32>,
+    #[cfg(feature = "json")]
+    FilterValue::Json(value) => value,
+    #[cfg(feature = "uuid")]
+    FilterValue::Uuid(value) => value,
+    #[cfg(feature = "chrono")]
+    FilterValue::DateTimeChrono(value) => value,
+    #[cfg(all(feature = "time", not(feature = "chrono")))]
+    FilterValue::OffsetDateTime(value) => value,
+    #[cfg(all(feature = "time", not(feature = "chrono")))]
+    FilterValue::PrimitiveDateTime(value) => value,
+    #[cfg(all(feature = "time", not(feature = "chrono")))]
+    FilterValue::Date(value) => value,
+    #[cfg(all(feature = "time", not(feature = "chrono")))]
+    FilterValue::Time(value) => value,
+    #[cfg(all(feature = "jiff", not(feature = "chrono"), not(feature = "time")))]
+    FilterValue::DateTimeJiff(value) => value,
+    #[cfg(any(feature = "chrono", all(feature = "jiff", not(feature = "time"))))]
+    FilterValue::NaiveDateTime(value) => value,
+    #[cfg(any(feature = "chrono", all(feature = "jiff", not(feature = "time"))))]
+    FilterValue::NaiveDate(value) => value,
+    #[cfg(any(feature = "chrono", all(feature = "jiff", not(feature = "time"))))]
+    FilterValue::NaiveTime(value) => value,
+    #[cfg(any(feature = "rust_decimal", feature = "bigdecimal"))]
+    FilterValue::Decimal(value) => value,
+    #[cfg(feature = "ipnet")]
+    FilterValue::IpNet(value) => value,
+    #[cfg(all(feature = "ipnet", feature = "postgres"))]
+    FilterValue::Ipv4Net(value) => &IpNet::from(*value),
+    #[cfg(all(feature = "ipnet", feature = "postgres"))]
+    FilterValue::Ipv6Net(value) => &IpNet::from(*value),
+    #[cfg(all(feature = "ipnet", feature = "sqlite"))]
+    FilterValue::Ipv4Net(value) | FilterValue::Ipv6Net(value) => value,
+    #[cfg(feature = "ipnetwork")]
+    FilterValue::IpNetwork(value) => value,
+    #[cfg(feature = "mac_address")]
+    FilterValue::MacAddress(value) => value,
+    #[cfg(feature = "bit-vec")]
+    FilterValue::BitVec(value) => value,
+    #[cfg(feature = "bstr")]
+    FilterValue::BStr(value) => value,
+    #[cfg(feature = "regexp")]
+    FilterValue::Regex(value) => value,
 }
 
 /// Enhanced Type implementation with comprehensive type support for FilterValue.
@@ -304,5 +202,62 @@ where
             || <BitVec as Type<DB>>::compatible(ty)
             || <BString as Type<DB>>::compatible(ty)
             || <MacAddress as Type<DB>>::compatible(ty)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parameters_report_the_native_driver_type() {
+        fn assert_native<'q, T: Encode<'q, DB> + Type<DB>>(filter: FilterValue, native: T) {
+            let expected = native.produces().unwrap_or_else(T::type_info);
+            assert_eq!(filter.produces(), Some(expected));
+            let mut args = DbArguments::default();
+            args.add(filter).unwrap();
+        }
+
+        assert_native(FilterValue::String("Ada".into()), "Ada".to_owned());
+        assert_native(FilterValue::Blob(vec![1, 2]), vec![1u8, 2]);
+        assert_native(FilterValue::Null, None::<i32>);
+        #[cfg(feature = "postgres")]
+        assert_native(FilterValue::Bool(true), true);
+        #[cfg(not(feature = "postgres"))]
+        assert_native(FilterValue::Bool(true), 1i64);
+        #[cfg(feature = "mysql")]
+        assert_native(FilterValue::UInt(u64::MAX), u64::MAX);
+        #[cfg(not(feature = "mysql"))]
+        assert_native(FilterValue::UInt(42), 42i64);
+        #[cfg(feature = "json")]
+        assert_native(
+            FilterValue::Json(42.into()),
+            sqlx_data_integration::JsonValue::from(42),
+        );
+        #[cfg(feature = "uuid")]
+        assert_native(FilterValue::Uuid(Uuid::nil()), Uuid::nil());
+        #[cfg(feature = "chrono")]
+        {
+            let date = NaiveDate::from_ymd_opt(2025, 1, 1).unwrap();
+            assert_native(FilterValue::NaiveDate(date), date);
+        }
+    }
+
+    #[test]
+    fn arguments_own_temporary_values_and_reject_unexpanded_arrays() {
+        let args = {
+            let values = [
+                FilterValue::from(String::from("temporary")),
+                FilterValue::Null,
+            ];
+            FilterValue::build_arguments::<DB>(&values).unwrap()
+        };
+        assert_eq!(args.len(), 2);
+
+        let array = FilterValue::Array(vec![FilterValue::Int(1)]);
+        assert!(matches!(
+            FilterValue::build_arguments::<DB>(&[array]),
+            Err(SqlxError::Encode(_))
+        ));
     }
 }

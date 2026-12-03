@@ -2,6 +2,7 @@
 name = "sqlx-data-integration"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -12,7 +13,6 @@ categories = ["database"]
 [dependencies]
 sqlx = { workspace = true, optional = true }
 jiff-sqlx = { workspace = true, optional = true }
-jiff = { workspace = true, optional = true }
 
 [dev-dependencies]
 
@@ -30,8 +30,7 @@ json = ["sqlx?/json"]
 chrono = ["sqlx?/chrono"]
 time = ["sqlx?/time"]
 # Types come from jiff-sqlx; enable `postgres` and/or `sqlite` for Encode/Decode on that backend.
-# Direct `jiff` dep ensures the `std` feature is enabled (see workspace `jiff` dependency note).
-jiff = ["dep:jiff-sqlx", "dep:jiff"]
+jiff = ["dep:jiff-sqlx"]
 bigdecimal = ["sqlx?/bigdecimal"]
 rust_decimal = ["sqlx?/rust_decimal"]
 bit-vec = ["sqlx?/bit-vec"]

@@ -16,7 +16,9 @@ Select one backend per Cargo invocation. SQLx checks queries at compile time, so
 
 ```bash
 export DATABASE_URL="sqlite:$PWD/test.db"
-sqlite3 test.db < test-integration-sqlite/tests/migrations/20241201120000_create_users.sql
+for migration in test-integration-sqlite/tests/migrations/*.sql; do
+    sqlite3 test.db < "$migration"
+done
 cargo test -p test-integration-sqlite
 ```
 

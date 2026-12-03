@@ -116,7 +116,7 @@ trait JsonUserRepo {
     #[dml("SELECT id, name, profile_json, preferences FROM json_users WHERE id = $1")]
     async fn find_user_by_id(&self, id: i64) -> Result<User>;
 
-    #[dml("SELECT id, name, json_extract(profile_json, '$.email') as email FROM json_users")]
+    #[dml("SELECT id, name, json_extract(profile_json, '$.email') as 'email: String' FROM json_users")]
     async fn get_users_with_email(
         &self,
         params: impl IntoParams,

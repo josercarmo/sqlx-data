@@ -800,136 +800,37 @@ impl QueryScalarGenerator {
 
         let needs_casting =
             !has_explicit_casting && TypeCastingAnalyzer::needs_casting(scalar_type);
-        let is_option = TypeCastingAnalyzer::extract_option_type(scalar_type).is_some();
-        let should_auto_flatten = Self::should_use_auto_flatten(
-            method.return_type().unwrap_or(&syn::parse_quote! { () }),
-        );
-        let target_type_token =
-            if let Some(inner) = TypeCastingAnalyzer::extract_option_type(scalar_type) {
-                inner
-            } else {
-                scalar_type.clone()
-            };
+        let fetch = quote! { sqlx::query_scalar!(#sql, #(#param_names),*) #fetch_call.await };
+        let optional_column = matches!(fetch_method, FetchMethod::FetchOptional)
+            || (matches!(fetch_method, FetchMethod::FetchAll)
+                && method.return_type().is_some_and(TypeAnalyzer::is_vec_option_type));
 
-        // Separate logic: Vec operations vs single value operations
-        match fetch_method {
-            FetchMethod::FetchAll => {
-                // Vec<T> operations - handle element-wise transformations
-                if needs_casting {
-                    let is_vec_option = TypeAnalyzer::is_vec_option_type(
-                        method.return_type().unwrap_or(&syn::parse_quote! { () }),
-                    );
-                    let map_expr = if is_vec_option {
-                        quote! { |v| v.map(|inner| inner as #target_type_token) }
-                    } else {
-                        quote! { |v| v as #target_type_token }
-                    };
-
-                    Ok(quote_spanned! { method.method_span() =>
-
-                        let value = sqlx::query_scalar!(#sql, #(#param_names),*)
-                            #fetch_call
-                            .await;
-                        Ok(value?.into_iter().map(#map_expr).collect())
-
-                    })
-                } else {
-                    // Vec without casting - direct SQLx call
-                    Ok(quote_spanned! { method.method_span() =>
-                        sqlx::query_scalar!(#sql, #(#param_names),*)
-                            #fetch_call
-                            .await
-                    })
-                }
-            }
-            _ => {
-                // Single value operations - apply transformations based on flags
-                match (needs_casting, should_auto_flatten) {
-                    (true, true) => {
-                        // Both casting and auto-flatten needed
-                        // Use option_cast_expr directly for flatten + casting
-                        let cast_expr = option_cast_expr(
-                            quote! { value? },
-                            scalar_type,
-                            false, // is_tuple: this is a scalar value
-                        );
-                        Ok(quote_spanned! { method.method_span() =>
-
-                            let value = sqlx::query_scalar!(#sql, #(#param_names),*)
-                                #fetch_call
-                                .await;
-                            // Apply flatten + casting for Option<Option<T>> -> Option<T>
-                            Ok(#cast_expr)
-
-                        })
-                    }
-                    (false, true) => {
-                        // Auto-flatten only - no casting needed
-                        Ok(quote_spanned! { method.method_span() =>
-
-                            let value = sqlx::query_scalar!(#sql, #(#param_names),*)
-                                #fetch_call
-                                .await;
-                            // Apply flatten for Option<Option<T>> -> Option<T>
-                            Ok(value?.flatten())
-
-                        })
-                    }
-                    (true, false) => {
-                        // Casting only - no auto-flatten needed
-                        let cast_expr = generate_conversion_expr(
-                            quote! { value },
-                            &target_type_token,
-                            is_option,
-                            false, // is_tuple: this is a scalar value
-                        );
-                        Ok(quote_spanned! { method.method_span() =>
-
-                            let value = sqlx::query_scalar!(#sql, #(#param_names),*)
-                                #fetch_call
-                                .await?;
-                            Ok(#cast_expr)
-
-                        })
-                    }
-                    (false, false) => {
-                        // No transformations needed - direct SQLx call
-                        Ok(quote_spanned! { method.method_span() =>
-                            sqlx::query_scalar!(#sql, #(#param_names),*)
-                                #fetch_call
-                                .await
-                        })
-                    }
-                }
-            }
+        if !needs_casting && !optional_column {
+            return Ok(quote_spanned! { method.method_span() => #fetch });
         }
-    }
 
-    /// Check if we should use auto_flatten based on return type signature
-    /// Only applies when return type is Result<Option<T>, E>
-    fn should_use_auto_flatten(return_type: &syn::Type) -> bool {
-        let analyzed = match TypeAnalyzer::analyze_type(return_type) {
-            Ok(t) => t,
-            Err(_) => {
-                log::warn!(
-                    "Failed to analyze return type for auto-flatten detection: {:?}",
-                    return_type
-                );
-                return false;
-            }
+        let cast = cast_expr(quote! { value }, scalar_type);
+        let convert = match (optional_column, needs_casting) {
+            // SQLx infers either T or Option<T> from the database column.
+            (true, true) => quote! { |column| {
+                use sqlx_data::macros::OptionalScalar as _;
+                column.into_optional_scalar().map(|value| #cast)
+            } },
+            (true, false) => quote! { Into::into },
+            _ => quote! { |value| #cast },
         };
 
-        match analyzed {
-            crate::type_system::ReturnType::Result { ok_type, .. } => {
-                // Check if ok_type is Option<T>
-                matches!(
-                    ok_type.as_ref(),
-                    crate::type_system::ReturnType::Option { .. }
-                )
-            }
-            _ => false,
-        }
+        let result = match fetch_method {
+            FetchMethod::FetchAll => quote! { rows.into_iter().map(#convert).collect() },
+            FetchMethod::FetchOptional => quote! { rows.and_then(#convert) },
+            _ => quote! { (#convert)(rows) },
+        };
+        Ok(quote_spanned! { method.method_span() =>
+            let rows = #fetch?;
+            Ok(#result)
+        })
     }
+
 }
 
 /// Generates raw query! calls
@@ -1453,11 +1354,11 @@ impl PaginatedGenerator {
                 let create_response = match pagination_variant.as_str() {
                     pagination::SERIAL => quote! {
                         // Generate count SQL from the Statement
-                        let count_sql = sqlx_data::build_count_query_from_sql(&sql)?;
+                        let count_sql = sqlx_data::build_count_query_from_sql(&built_sql.sql)?;
                         
                         // Build args from same bind values
                         let count_args = make_args()?;
-                        let total_elements = sqlx::query_scalar_with(&*count_sql, count_args)
+                        let total_elements = sqlx::query_scalar_with(sqlx::AssertSqlSafe(count_sql), count_args)
                             .fetch_one(#pool_expr)
                             .await?;
 
@@ -1467,10 +1368,10 @@ impl PaginatedGenerator {
                         // Slice has optional count - inverted if logic
                         let total_elements = if !params.is_disable_total_count() {
                             // Generate count SQL from the Statement
-                            let count_sql = sqlx_data::build_count_query_from_sql(&sql)?;
+                            let count_sql = sqlx_data::build_count_query_from_sql(&built_sql.sql)?;
 
                             // Build args from same bind values
-                            sqlx::query_scalar_with(&*count_sql, make_args()?)
+                            sqlx::query_scalar_with(sqlx::AssertSqlSafe(count_sql), make_args()?)
                                 .fetch_one(#pool_expr)
                                 .await?
                         } else {
@@ -1487,10 +1388,10 @@ impl PaginatedGenerator {
                         // Fallback for unknown pagination types - inverted if logic
                         let total_elements = if !params.is_disable_total_count() {
                             // Generate count SQL from the Statement
-                            let count_sql = sqlx_data::build_count_query_from_sql(&sql)?;
+                            let count_sql = sqlx_data::build_count_query_from_sql(&built_sql.sql)?;
 
                             // Build args from same bind values
-                            sqlx::query_scalar_with(&*count_sql, make_args()?)
+                            sqlx::query_scalar_with(sqlx::AssertSqlSafe(count_sql), make_args()?)
                                 .fetch_one(#pool_expr)
                                 .await?
                         } else {
@@ -1530,9 +1431,9 @@ impl PaginatedGenerator {
                     )?;
 
                     // Execute data query using Statement
-                    let sql = built_sql.sql.as_ref();
+                    let data_sql = sqlx::AssertSqlSafe(::std::sync::Arc::clone(&built_sql.sql));
                     let make_args = params.build_arguments(&built_sql.bind_values);
-                    let data = sqlx::query_as_with::<_, #inner_type, _>(&sql, make_args()?)
+                    let data = sqlx::query_as_with::<_, #inner_type, _>(data_sql, make_args()?)
                         .fetch_all(#pool_expr)
                         .await?;
 
@@ -1603,10 +1504,10 @@ impl PaginatedGenerator {
                 let create_response = match pagination_variant.as_str() {
                     pagination::SERIAL => quote! {
                         // Generate count SQL from the Statement
-                        let count_sql = sqlx_data::build_count_query_from_sql(&sql)?;
+                        let count_sql = sqlx_data::build_count_query_from_sql(&built_sql.sql)?;
 
                         // Serial always needs count - build args from same bind values
-                        let total_elements = sqlx::query_scalar_with(&*count_sql, make_args()?)
+                        let total_elements = sqlx::query_scalar_with(sqlx::AssertSqlSafe(count_sql), make_args()?)
                             .fetch_one(#pool_expr)
                             .await?;
 
@@ -1616,10 +1517,10 @@ impl PaginatedGenerator {
                         // Slice has optional count - inverted if logic
                         let total_elements = if !params.is_disable_total_count() {
                             // Generate count SQL from the Statement
-                            let count_sql = sqlx_data::build_count_query_from_sql(&sql)?;
+                            let count_sql = sqlx_data::build_count_query_from_sql(&built_sql.sql)?;
 
                             // Build args from same bind values
-                            sqlx::query_scalar_with(&*count_sql, make_args()?)
+                            sqlx::query_scalar_with(sqlx::AssertSqlSafe(count_sql), make_args()?)
                                 .fetch_one(#pool_expr)
                                 .await?
                         } else {
@@ -1637,10 +1538,10 @@ impl PaginatedGenerator {
                         // Fallback for unknown pagination types - inverted if logic
                         let total_elements = if !params.is_disable_total_count() {
                             // Generate count SQL from the Statement
-                            let count_sql = sqlx_data::build_count_query_from_sql(&sql)?;
+                            let count_sql = sqlx_data::build_count_query_from_sql(&built_sql.sql)?;
 
                             // Build args from same bind values
-                            sqlx::query_scalar_with(&*count_sql, make_args()?)
+                            sqlx::query_scalar_with(sqlx::AssertSqlSafe(count_sql), make_args()?)
                                 .fetch_one(#pool_expr)
                                 .await?
                         } else {
@@ -1685,9 +1586,9 @@ impl PaginatedGenerator {
                     )?;
 
                     // Execute data query using Statement
-                    let sql = built_sql.sql.as_ref();
+                    let data_sql = sqlx::AssertSqlSafe(::std::sync::Arc::clone(&built_sql.sql));
                     let make_args = params.build_arguments(&built_sql.bind_values);
-                    let rows = sqlx::query_as_with::<_, QueryTuple, _>(&sql, make_args()?)
+                    let rows = sqlx::query_as_with::<_, QueryTuple, _>(data_sql, make_args()?)
                         .fetch_all(#pool_expr)
                         .await?;
 
@@ -1744,7 +1645,6 @@ impl TupleConversionGenerator {
                         quote! { row.#field_name },
                         &actual_target_type,
                         is_option,
-                        true, // is_tuple: this is a tuple element
                     )
                 }
             })
@@ -1852,15 +1752,16 @@ fn generate_conversion_expr(
     value_expr: TokenStream,
     target_type: &syn::Type,
     is_option: bool,
-    is_tuple: bool,
 ) -> TokenStream {
     if !TypeCastingAnalyzer::needs_casting(target_type) {
         return value_expr;
     }
 
-    match is_option {
-        true => option_cast_expr(value_expr, target_type, is_tuple),
-        false => cast_expr(value_expr, target_type),
+    if is_option {
+        let cast = cast_expr(quote! { value }, target_type);
+        quote! { #value_expr.map(|value| #cast) }
+    } else {
+        cast_expr(value_expr, target_type)
     }
 }
 
@@ -1873,24 +1774,6 @@ fn cast_expr(value: TokenStream, target: &syn::Type) -> TokenStream {
     } else {
         quote! {
             #value as #target
-        }
-    }
-}
-
-fn option_cast_expr(value: TokenStream, target: &syn::Type, is_tuple: bool) -> TokenStream {
-    let value = if is_tuple {
-        quote! { #value }
-    } else {
-        quote! { #value.flatten() }
-    };
-
-    if is_bool(target) {
-        quote! {
-            #value.map(|v| v != 0)
-        }
-    } else {
-        quote! {
-            #value.map(|v| v as #target)
         }
     }
 }

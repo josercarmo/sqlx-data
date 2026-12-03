@@ -150,21 +150,26 @@ SQLx-Data uses feature flags to enable database and type support. **You must spe
 - `tls-rustls` — Rustls TLS support
 
 ### Example Usage
+
+This checkout targets SQLx 0.9 and Rust 1.94+. The examples below use the local crate. Adjust the path to your checkout.
+
+For MySQL accounts that require RSA password exchange over a connection without TLS, enable SQLx’s `mysql-rsa` feature.
+
 ```toml
 # For SQLite with JSON
 [dependencies]
-sqlx-data = { version = "0.1.5", features = ["sqlite", "json"] }
-sqlx = { version = "0.8", features = ["sqlite", "runtime-tokio", "macros", "migrate"] }
+sqlx-data = { path = "../sqlx-data/sqlx-data", features = ["sqlite", "json"] }
+sqlx = { version = "0.9", features = ["sqlite", "runtime-tokio", "macros", "migrate"] }
 
 # For PostgreSQL with multiple types
 [dependencies]
-sqlx-data = { version = "0.1.5", features = ["postgres", "json", "chrono", "uuid"] }
-sqlx = { version = "0.8", features = ["postgres", "runtime-tokio", "macros", "migrate"] }
+sqlx-data = { path = "../sqlx-data/sqlx-data", features = ["postgres", "json", "chrono", "uuid"] }
+sqlx = { version = "0.9", features = ["postgres", "runtime-tokio", "macros", "migrate"] }
 
 # For MySQL with tracing
 [dependencies]
-sqlx-data = { version = "0.1.5", features = ["mysql", "json", "tracing"] }
-sqlx = { version = "0.8", features = ["mysql", "runtime-tokio", "macros", "migrate"] }
+sqlx-data = { path = "../sqlx-data/sqlx-data", features = ["mysql", "json", "tracing"] }
+sqlx = { version = "0.9", features = ["mysql", "runtime-tokio", "macros", "migrate"] }
 ```
 
 ---
@@ -173,8 +178,8 @@ sqlx = { version = "0.8", features = ["mysql", "runtime-tokio", "macros", "migra
 
 ```toml
 [dependencies]
-sqlx-data = { version = "0.1.5", features = ["sqlite","json"] }
-sqlx = { version = "0.8", features = ["sqlite", "runtime-tokio"] }
+sqlx-data = { path = "../sqlx-data/sqlx-data", features = ["sqlite","json"] }
+sqlx = { version = "0.9", features = ["sqlite", "runtime-tokio"] }
 tokio = { version = "1", features = ["full"] }
 ```
 

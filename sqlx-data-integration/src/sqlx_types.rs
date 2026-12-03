@@ -3,36 +3,29 @@
 //! This module provides database-specific types and configurations
 //! for different database backends.
 
+pub use backend::*;
+pub use sqlx::{Arguments, Database, Encode, Error, FromRow, IntoArguments, Type};
+pub use sqlx::encode::IsNull;
+pub use sqlx::error::BoxDynError;
+
+// SQLx now owns argument buffers. Keep the lifetime for callers using the old aliases.
+pub type DbArguments<'q> = <DB as Database>::Arguments;
+pub type DbArgumentBuffer<'q> = <DB as Database>::ArgumentBuffer;
+pub type TypeInfo = <DB as Database>::TypeInfo;
+pub type QueryResult = <DB as Database>::QueryResult;
+pub type Connection = <DB as Database>::Connection;
+pub type Transaction<'a> = sqlx::Transaction<'a, DB>;
+pub type Pool = sqlx::Pool<DB>;
+pub type Row = <DB as Database>::Row;
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+pub trait Executor<'c>: sqlx::Executor<'c, Database = DB> {}
+impl<'c, T> Executor<'c> for T where T: sqlx::Executor<'c, Database = DB> {}
+
 #[cfg(feature = "sqlite")]
-pub mod database {
-    // ---------------------------------------------------------------------------------------------
-    // Core database types
-    // ---------------------------------------------------------------------------------------------
+mod backend {
     pub type DB = sqlx::Sqlite;
-    pub type DbArguments<'q> = <DB as sqlx::Database>::Arguments<'q>;
-    pub type DbArgumentBuffer<'q> = <DB as sqlx::Database>::ArgumentBuffer<'q>;
-    pub type TypeInfo = <DB as sqlx::Database>::TypeInfo;
-    pub type QueryResult = sqlx::sqlite::SqliteQueryResult;
-    pub type Connection = sqlx::sqlite::SqliteConnection;
-    pub type Transaction<'a> = sqlx::Transaction<'a, DB>;
-    pub type Pool = sqlx::Pool<DB>;
-    pub type Row = <DB as sqlx::Database>::Row;
-
-    pub type Result<T, E = sqlx::Error> = std::result::Result<T, E>;
-
-    pub trait Executor<'c>: sqlx::Executor<'c, Database = DB> {}
-    impl<'c, T> Executor<'c> for T where T: sqlx::Executor<'c, Database = DB> {}
-
     pub const PLACEHOLDER: &str = "$";
 
-    pub use sqlx::{
-        Arguments, Database, Encode, Error, FromRow, IntoArguments, Type,
-    };
-
-    pub type IsNull = sqlx::encode::IsNull;
-    pub type BoxDynError = Box<dyn std::error::Error + Send + Sync + 'static>;
-
-    // ---------------------------------------------------------------------------------------------
     // JSON support (stored as TEXT)
     // ---------------------------------------------------------------------------------------------
     #[cfg(feature = "json")]
@@ -159,12 +152,6 @@ pub mod database {
     // ---------------------------------------------------------------------------------------------
     // Decimal (stored as TEXT or REAL — precision not guaranteed)
     // ---------------------------------------------------------------------------------------------
-    //pub type DecimalType = sqlx::types::Decimal; SQLite does not support native decimal
-    #[cfg(feature = "rust_decimal")]
-    pub type Decimal = String;
-    #[cfg(all(feature = "bigdecimal", not(feature = "rust_decimal")))]
-    pub type Decimal = sqlx::types::Decimal;
-    #[cfg(not(any(feature = "rust_decimal", feature = "bigdecimal")))]
     pub type Decimal = String;
 
     // ---------------------------------------------------------------------------------------------
@@ -210,26 +197,9 @@ pub mod database {
 
 
 #[cfg(feature = "postgres")]
-pub mod database {
+mod backend {
     pub type DB = sqlx::Postgres;
-    pub type DbArguments<'q> = <DB as sqlx::Database>::Arguments<'q>;
-    pub type DbArgumentBuffer<'q> = <DB as sqlx::Database>::ArgumentBuffer<'q>;
-    pub type TypeInfo = <DB as sqlx::Database>::TypeInfo;
-    pub type QueryResult = sqlx::postgres::PgQueryResult;
-    pub type Connection = sqlx::postgres::PgConnection;
-    pub type Transaction<'a> = sqlx::Transaction<'a, sqlx::Postgres>;
-    pub type Pool = sqlx::Pool<sqlx::Postgres>;
-    pub type Row = <sqlx::Postgres as sqlx::Database>::Row;
-    pub type Result<T, E = sqlx::Error> = std::result::Result<T, E>;
-    pub trait Executor<'c>: sqlx::Executor<'c, Database = DB> {}
-    impl<'c, T> Executor<'c> for T where T: sqlx::Executor<'c, Database = DB> {}
-
     pub const PLACEHOLDER: &str = "$";
-
-    pub type IsNull = sqlx::encode::IsNull;
-    pub type BoxDynError = Box<dyn std::error::Error + Send + Sync + 'static>;
-
-    pub use sqlx::{Arguments, Database, Encode, Error, IntoArguments, Type, FromRow};
 
     // ---------------- JSON ----------------
     #[cfg(feature = "json")]
@@ -396,27 +366,9 @@ pub mod database {
 }
 
 #[cfg(feature = "mysql")]
-pub mod database {
+mod backend {
     pub type DB = sqlx::MySql;
-    pub type DbArguments<'q> = <DB as sqlx::Database>::Arguments<'q>;
-    pub type DbArgumentBuffer<'q> = <DB as sqlx::Database>::ArgumentBuffer<'q>;
-    pub type TypeInfo = <DB as sqlx::Database>::TypeInfo;
-    pub type QueryResult = sqlx::mysql::MySqlQueryResult;
-    pub type Connection = sqlx::mysql::MySqlConnection;
-    pub type Transaction<'a> = sqlx::Transaction<'a, sqlx::MySql>;
-    pub type Pool = sqlx::Pool<sqlx::MySql>;
-    pub type Row = <sqlx::MySql as sqlx::Database>::Row;
-    pub type Result<T, E = sqlx::Error> = std::result::Result<T, E>;
-
-    pub trait Executor<'c>: sqlx::Executor<'c, Database = DB> {}
-    impl<'c, T> Executor<'c> for T where T: sqlx::Executor<'c, Database = DB> {}
-
     pub const PLACEHOLDER: &str = "?";
-
-    pub type IsNull = sqlx::encode::IsNull;
-    pub type BoxDynError = Box<dyn std::error::Error + Send + Sync + 'static>;
-
-    pub use sqlx::{Arguments, Database, Encode, Error, IntoArguments, Type, FromRow};
 
     // ---------------- JSON ----------------
     #[cfg(feature = "json")]

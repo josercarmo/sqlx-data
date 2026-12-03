@@ -95,9 +95,7 @@ pub enum FilterValue {
     NaiveTime(sqlx_data_integration::NaiveTime),
 
     // Decimal/Money support with SQLx re-exported types
-    #[cfg(feature = "rust_decimal")]
-    Decimal(sqlx_data_integration::Decimal),
-    #[cfg(feature = "bigdecimal")]
+    #[cfg(any(feature = "rust_decimal", feature = "bigdecimal"))]
     Decimal(sqlx_data_integration::Decimal),
 
     // Network types with SQLx re-exported types
@@ -429,14 +427,7 @@ impl From<sqlx_data_integration::NaiveTime> for FilterValue {
 }
 
 // Decimal support with SQLx re-exported types
-#[cfg(all(feature = "rust_decimal", not(feature = "sqlite")))]
-impl From<sqlx_data_integration::Decimal> for FilterValue {
-    fn from(value: sqlx_data_integration::Decimal) -> Self {
-        FilterValue::RustDecimal(value)
-    }
-}
-
-#[cfg(all(feature = "bigdecimal", not(feature = "sqlite")))]
+#[cfg(all(any(feature = "rust_decimal", feature = "bigdecimal"), not(feature = "sqlite")))]
 impl From<sqlx_data_integration::Decimal> for FilterValue {
     fn from(value: sqlx_data_integration::Decimal) -> Self {
         FilterValue::Decimal(value)
