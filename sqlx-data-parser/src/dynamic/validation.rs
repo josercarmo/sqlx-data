@@ -2,10 +2,15 @@
 
 //! Runtime validation module for dynamic SQL generation
 //!
-//! This module provides validation functions that are called by generated code
-//! to ensure safe execution of dynamic SQL operations.
+//! Shared checks for repository methods and direct calls to the SQL builder.
 
 use super::error::{Result, SqlxError};
+use crate::constants::database::get_dialect;
+use sqlparser::{
+    ast::Expr,
+    parser::Parser,
+    tokenizer::{Token, Tokenizer},
+};
 use sqlx_data_params::{Pagination, Params};
 
 /// Maximum number of cursor fields allowed to prevent DoS attacks
@@ -13,15 +18,56 @@ use sqlx_data_params::{Pagination, Params};
 /// cursor payloads that could lead to performance degradation.
 const MAX_CURSOR_FIELDS: usize = 10;
 
-/// Validates all parameters before dynamic SQL execution
-///
-/// This function is called by generated code to perform runtime validations
-/// that cannot be checked at compile time. Currently validates:
-/// - Unsafe sort fields against whitelists
-/// - Cursor field count to prevent DoS attacks
-///
-/// Future validations can be added here without changing generated code.
+fn is_column_name(field: &str) -> bool {
+    use sqlparser::keywords::ALL_KEYWORDS;
+
+    // Ordinary, non-keyword identifiers need no parser or allocation.
+    if field.split('.').all(|part| {
+        let mut bytes = part.bytes();
+        matches!(bytes.next(), Some(b'a'..=b'z' | b'A'..=b'Z' | b'_'))
+            && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            && ALL_KEYWORDS
+                .binary_search_by(|keyword| {
+                    keyword
+                        .bytes()
+                        .cmp(part.bytes().map(|b| b.to_ascii_uppercase()))
+                })
+                .is_err()
+    }) {
+        return true;
+    }
+
+    if field.contains('\0') || (cfg!(feature = "mysql") && field.contains('\\')) {
+        return false;
+    }
+    let dialect = get_dialect();
+    let Ok(tokens) = Tokenizer::new(&dialect, field).tokenize() else {
+        return false;
+    };
+    // Only give the expression parser a qualified name. In particular, comments
+    // (whitespace tokens) must never reach the generated SQL.
+    if tokens.len() % 2 != 1 || !tokens.iter().enumerate().all(|(i, token)| {
+        if i % 2 == 1 { return *token == Token::Period; }
+        matches!(token, Token::Word(word) if !cfg!(feature = "mysql") || matches!(word.quote_style, None | Some('`')))
+    }) {
+        return false;
+    }
+    matches!(
+        Parser::new(&dialect).with_tokens(tokens).parse_expr(),
+        Ok(Expr::Identifier(_) | Expr::CompoundIdentifier(_))
+    )
+}
+
+/// Validate dynamic field names and pagination before generating SQL.
 pub fn validate_fields(params: &Params) -> Result<()> {
+    for field in params.filter_and_search_fields() {
+        if !is_column_name(field) {
+            return Err(SqlxError::InvalidArgument(format!(
+                "Expected a column name, got {field:?}"
+            )));
+        }
+    }
+
     // Validate unsafe sort fields if present
     // Security: Prevent SQL injection via unsafe sort fields
     if let Some(sort_params) = &params.sort_by {
@@ -42,11 +88,6 @@ pub fn validate_fields(params: &Params) -> Result<()> {
             )));
         }
     }
-
-    // Future validations can be added here:
-    // - Filter value validation
-    // - Search parameter validation
-    // - SQL injection prevention
 
     Ok(())
 }
@@ -203,7 +244,7 @@ mod tests {
     #[test]
     fn test_decode_rejects_oversized_cursor() {
         // Create a cursor that would decode to more than MAX_CURSOR_FIELDS
-        let oversized_values = (0..20)  // More than MAX_CURSOR_FIELDS (10)
+        let oversized_values = (0..20) // More than MAX_CURSOR_FIELDS (10)
             .map(|i| FilterValue::Int(i))
             .collect();
 

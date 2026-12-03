@@ -16,6 +16,33 @@ pub struct Params {
 }
 
 impl Params {
+    /// Column names referenced by filters and search.
+    pub fn filter_and_search_fields(&self) -> impl Iterator<Item = &str> {
+        let filters = self
+            .filters
+            .iter()
+            .flat_map(|group| group.filters.iter().map(|f| f.field.as_str()));
+        let search = self
+            .search
+            .iter()
+            .flat_map(|search| search.fields.iter().map(String::as_str));
+        filters.chain(search)
+    }
+
+    /// Check filter and search fields against the columns an application exposes.
+    /// Names match exactly, including case, qualification and identifier quotes.
+    pub fn validate_allowed_fields(&self, allowed: &[&str]) -> Result<(), String> {
+        if let Some(field) = self
+            .filter_and_search_fields()
+            .find(|field| !allowed.contains(field))
+        {
+            return Err(format!(
+                "Field {field:?} is not in the allowed columns list"
+            ));
+        }
+        Ok(())
+    }
+
     /// Checks if the params have no modifications (empty state)
     pub fn is_empty(&self) -> bool {
         self.filters.is_none()
@@ -46,5 +73,39 @@ impl Params {
             Some(Pagination::Serial(_)) => 0, // Serial doesn't need +1 (uses total count)
             None => 0,                        // No pagination, no +1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::ParamsBuilder;
+
+    #[test]
+    fn allowlist_checks_both_filter_and_search_names_exactly() {
+        let params = ParamsBuilder::new()
+            .filter()
+            .eq("users.status", "active")
+            .done()
+            .search()
+            .query("Jane")
+            .fields(["display_name"])
+            .done()
+            .build();
+        assert!(
+            params
+                .validate_allowed_fields(&["users.status", "display_name"])
+                .is_ok()
+        );
+        assert!(
+            params
+                .validate_allowed_fields(&["status", "display_name"])
+                .is_err()
+        );
+        assert!(
+            params
+                .validate_allowed_fields(&["users.status", "Display_Name"])
+                .is_err()
+        );
+        assert!(params.validate_allowed_fields(&[]).is_err());
     }
 }

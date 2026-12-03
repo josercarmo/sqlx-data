@@ -1517,9 +1517,6 @@ impl PaginatedGenerator {
                     // Convert to Params for unified handling
                     let params = #param_name.into_params();
 
-                    // Runtime validation of parameters
-                    sqlx_data::validate_fields(&params)?;
-
                     #compile_validation
 
                     // Create initial_binds from function parameters
@@ -1669,9 +1666,6 @@ impl PaginatedGenerator {
 
                     // Convert to Params for unified handling
                     let params = #params_ident.into_params();
-
-                    // Runtime validation of parameters
-                    sqlx_data::validate_fields(&params)?;
 
                     #[derive(sqlx::FromRow)]
                     struct QueryTuple {

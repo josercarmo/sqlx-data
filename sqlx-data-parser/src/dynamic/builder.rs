@@ -22,6 +22,7 @@ pub fn build_dynamic_sql(
     params: &sqlx_data_params::Params,
     initial_binds: Vec<FilterValue>,
 ) -> Result<BuiltSql> {
+    super::validation::validate_fields(params)?;
     let mut bind_values: Vec<FilterValue> = Vec::new();
 
     // Add initial binds
@@ -759,6 +760,65 @@ mod tests {
                 "SELECT * FROM users WHERE age > ?",
             )
         );
+    }
+
+    #[test]
+    fn dynamic_fields_require_column_names_in_filters_and_search() {
+        for field in [
+            "users.name",
+            "display_name",
+            "users.name extra",
+            "LOWER(name)",
+            "name /* label */",
+            "",
+        ] {
+            let filter = ParamsBuilder::new()
+                .filter()
+                .eq(field.to_owned(), "Jane")
+                .done()
+                .build();
+            let search = ParamsBuilder::new()
+                .search()
+                .query("Jane")
+                .fields([field])
+                .done()
+                .build();
+            for params in [filter, search] {
+                let result = build_dynamic_sql("SELECT name FROM users", &params, vec![]);
+                if matches!(field, "users.name" | "display_name") {
+                    assert!(result.is_ok(), "{field}: {result:?}");
+                } else {
+                    assert!(
+                        matches!(result, Err(SqlxError::InvalidArgument(_))),
+                        "{field}: {result:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn dynamic_fields_accept_dialect_quoted_identifiers() {
+        let field = if cfg!(feature = "mysql") {
+            "users.`Full Name`"
+        } else {
+            "users.\"Full Name\""
+        };
+        let params = ParamsBuilder::new().filter().is_null(field).done().build();
+        let built = build_dynamic_sql("SELECT id FROM users", &params, vec![]).unwrap();
+        assert!(built.sql.contains(&format!("{field} IS NULL")));
+    }
+
+    #[cfg(feature = "mysql")]
+    #[test]
+    fn mysql_fields_use_quote_mode_independent_identifiers() {
+        for field in [r#"users."Full Name""#, r#"`team\name`"#] {
+            let params = ParamsBuilder::new().filter().is_null(field).done().build();
+            assert!(matches!(
+                build_dynamic_sql("SELECT id FROM users", &params, vec![]),
+                Err(SqlxError::InvalidArgument(_))
+            ));
+        }
     }
 
     #[test]
