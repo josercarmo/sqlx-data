@@ -484,7 +484,7 @@ mod tests {
             "SELECT * FROM users WHERE age > 18",
         ];
 
-        // DISTINCT cases - should use simple COUNT
+        // DISTINCT must count the NULL group as a row
         let distinct_cases = vec!["SELECT DISTINCT country FROM users"];
 
         // JOIN cases - should use subquery without primary key info
@@ -506,9 +506,7 @@ mod tests {
             let count_sql = generate_count_query(&statement, None);
             println!("DISTINCT SQL: {}", sql);
             println!("Count SQL: {}", count_sql);
-            assert!(!count_sql.contains("FROM ("));
-            assert!(count_sql.starts_with("SELECT COUNT(DISTINCT country)"));
-            println!("✓ Simple COUNT correctly applied for DISTINCT\n");
+            assert_eq!(count_sql, format!("SELECT COUNT(*) FROM ({sql}) AS sub"));
         }
 
         for sql in join_cases {

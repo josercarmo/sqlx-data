@@ -66,7 +66,10 @@ fn analyze_query_body(query: &Query, primary_key: Option<&str>) -> CountAnalysis
 
     // 5. DISTINCT in SELECT
     if select.distinct.is_some() {
-        return analyze_distinct(select);
+        return CountAnalysis {
+            strategy: CountStrategy::SubqueryCount,
+            reason: "DISTINCT must preserve NULL groups",
+        };
     }
 
     // 6. Complex JOINs with/without known PK
@@ -86,18 +89,6 @@ fn analyze_query_body(query: &Query, primary_key: Option<&str>) -> CountAnalysis
         };
     }
 
-    // 7. Multiple columns in projection without DISTINCT
-    // if select.projection.len() > 1 && select.distinct.is_none() {
-    //     let exprs = get_all_projected_exprs(select);
-    //     if !exprs.is_empty() {
-    //         return CountAnalysis {
-    //             strategy: CountStrategy::CountDistinct(exprs),
-    //             reason: "Multiple columns in projection",
-    //         };
-    //     }
-    // }
-
-    // 8. Check if projection is safe for SimpleCount
     if is_projection_safe_for_simple_count(select) {
         return CountAnalysis {
             strategy: CountStrategy::SimpleCount,
@@ -105,33 +96,9 @@ fn analyze_query_body(query: &Query, primary_key: Option<&str>) -> CountAnalysis
         };
     }
 
-    // 9. Default to subquery for semantic safety
-    // CountAnalysis {
-    //     strategy: CountStrategy::SubqueryCount,
-    //     reason: "Projection affects result cardinality",
-    // }
     CountAnalysis {
-        strategy: CountStrategy::SimpleCount,
-        reason: "Projection affects result cardinality",
-    }
-}
-
-fn analyze_distinct(select: &sqlparser::ast::Select) -> CountAnalysis {
-    let expr_refs = get_projected_expr_refs(select);
-
-    if expr_refs.is_empty() {
-        return CountAnalysis {
-            strategy: CountStrategy::SubqueryCount,
-            reason: "DISTINCT with wildcard or complex projection",
-        };
-    }
-
-    // Clone the expressions to preserve AST semantics
-    let exprs: Vec<Expr> = expr_refs.into_iter().cloned().collect();
-
-    CountAnalysis {
-        strategy: CountStrategy::CountDistinct(exprs),
-        reason: "DISTINCT on one or more expressions",
+        strategy: CountStrategy::SubqueryCount,
+        reason: "Projection may change result cardinality",
     }
 }
 
@@ -163,17 +130,6 @@ fn is_projection_safe_for_simple_count(select: &sqlparser::ast::Select) -> bool 
                 }
         )
     })
-}
-
-fn get_projected_expr_refs(select: &sqlparser::ast::Select) -> Vec<&Expr> {
-    select
-        .projection
-        .iter()
-        .filter_map(|item| match item {
-            SelectItem::UnnamedExpr(e) | SelectItem::ExprWithAlias { expr: e, .. } => Some(e),
-            SelectItem::Wildcard(_) | SelectItem::QualifiedWildcard(..) => None,
-        })
-        .collect()
 }
 
 fn has_subquery_in_from_or_join(select: &sqlparser::ast::Select) -> bool {
@@ -354,7 +310,8 @@ pub fn generate_count_query(statement: &Statement, primary_key: Option<&str>) ->
             // 2. Window functions - need specific columns for partitioning/ordering
             // 3. Subqueries in FROM/JOIN - subquery may depend on specific columns
             // 4. Complex expressions - may reference columns from tables
-            let can_optimize_to_select_1 = select.distinct.is_none()
+            let can_optimize_to_select_1 = is_projection_safe_for_simple_count(select)
+                && select.distinct.is_none()
                 && !has_group_by(select)
                 && !has_having(select)
                 && !has_window_functions(select)
@@ -448,8 +405,8 @@ mod tests {
         let analysis = analyze_query(statement.as_ref(), None);
 
         match analysis.strategy {
-            CountStrategy::CountDistinct(_) => assert!(true),
-            _ => panic!("Expected CountDistinct for DISTINCT query"),
+            CountStrategy::SubqueryCount => assert!(true),
+            _ => panic!("Expected SubqueryCount for DISTINCT query"),
         }
     }
 
@@ -557,15 +514,10 @@ mod tests {
         let sql = "SELECT DISTINCT email FROM users WHERE active = true ORDER BY email LIMIT 100 OFFSET 200";
         let statement = parse_sql_for_tests(sql);
         let count_sql = generate_count_query(statement.as_ref(), None);
-        println!("Generated count SQL: {}", count_sql);
-        // Should use COUNT(DISTINCT email) directly (optimized, no subquery)
-        assert!(count_sql.contains("COUNT(DISTINCT email)"));
-        assert!(count_sql.contains("FROM users WHERE active = true"));
-        assert!(!count_sql.contains("FROM (")); // no subquery needed
-        assert!(!count_sql.contains("ORDER BY"));
-        assert!(!count_sql.contains("LIMIT"));
-        assert!(!count_sql.contains("OFFSET"));
-        assert!(!count_sql.contains("SELECT 1"));
+        assert_eq!(
+            count_sql,
+            "SELECT COUNT(*) FROM (SELECT DISTINCT email FROM users WHERE active = true) AS sub"
+        );
     }
 
     #[test]

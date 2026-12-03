@@ -86,6 +86,24 @@ mod tests {
 
     use super::*;
 
+    #[sqlx::test]
+    async fn count_preserves_null_groups_and_global_aggregates(pool: Pool) -> Result<()> {
+        let mut conn = pool.acquire().await?;
+        sqlx::query("CREATE TEMP TABLE samples (value INTEGER)").execute(&mut *conn).await?;
+        sqlx::query("INSERT INTO samples VALUES (NULL), (1), (1)").execute(&mut *conn).await?;
+
+        for (query, expected) in [
+            ("SELECT DISTINCT value FROM samples", 2_i64),
+            ("SELECT MAX(value) FROM samples", 1),
+            ("SELECT MAX(value) FROM samples WHERE value < 0", 1),
+        ] {
+            let sql = sqlx_data::build_count_query_from_sql(query)?;
+            let count: i64 = sqlx::query_scalar(&sql).fetch_one(&mut *conn).await?;
+            assert_eq!(count, expected, "{query}");
+        }
+        Ok(())
+    }
+
     #[sqlx::test(
         migrations = "tests/migrations",
         fixtures(path = "fixtures", scripts("users"))
