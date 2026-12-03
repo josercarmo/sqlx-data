@@ -185,20 +185,22 @@ impl<T: crate::CursorSecureExtract> Cursor<T> {
             data.truncate(requested_limit as usize);
         }
         
-        let had_prev = !cursor.is_empty(); //had previous cursor
-
-        let (next_cursor, prev_cursor) =
-            Self::generate_cursors(cursor, &data, has_more, had_prev, sort)?;
-
-        if is_backward {
+        let has_anchor = !cursor.is_empty();
+        let (has_next, has_prev) = if is_backward {
             data.reverse();
-        }
+            (has_anchor, has_more)
+        } else {
+            (has_more, has_anchor)
+        };
+
+        let next_cursor = cursor.generate_next_cursor(&data, has_next, sort)?;
+        let prev_cursor = cursor.generate_prev_cursor(&data, has_prev, sort)?;
 
         Ok(Self {
             data,
             per_page: requested_limit,
-            has_next: if is_backward { had_prev } else { has_more },
-            has_prev: if is_backward { has_more } else { had_prev },
+            has_next,
+            has_prev,
             next_cursor,
             prev_cursor,
         })
@@ -212,32 +214,5 @@ impl<T: crate::CursorSecureExtract> Cursor<T> {
             .map(|l| l.0)
             .unwrap_or(Self::DEFAULT_LIMIT)
             .max(1)
-    }
-
-    #[inline]
-    fn generate_cursors(
-        cursor: &crate::pagination::CursorParams,
-        data: &[T],
-        has_more_pages: bool,
-        had_previous_cursor: bool,
-        sorting_params: &crate::sort::SortingParams,
-    ) -> Result<(Option<String>, Option<String>)> {
-        if data.is_empty() {
-            return Ok((None, None));
-        }
-
-        let next = if has_more_pages {
-            cursor.generate_next_cursor(data, has_more_pages, sorting_params)?
-        } else {
-            None
-        };
-
-        let prev = if had_previous_cursor {
-            cursor.generate_prev_cursor(data, had_previous_cursor, sorting_params)?
-        } else {
-            None
-        };
-
-        Ok((next, prev))
     }
 }

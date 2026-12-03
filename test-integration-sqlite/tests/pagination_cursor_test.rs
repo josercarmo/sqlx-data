@@ -71,6 +71,30 @@ mod tests {
         migrations = "tests/migrations",
         fixtures(path = "fixtures", scripts("users"))
     )]
+    async fn backward_cursor_round_trip(pool: Pool) -> Result<()> {
+        let repo = TestUserRepo { pool: &pool };
+        let cursor = || ParamsBuilder::new().sort().asc("id").done().limit(2).cursor();
+        let ids = |page: &Cursor<User>| page.data.iter().map(|user| user.id).collect::<Vec<_>>();
+
+        let middle = repo.find_all(cursor().before(5).done().build()).await?;
+        assert_eq!(ids(&middle), [3, 4]);
+        let first = repo.find_all(cursor().prev_cursor::<User>(middle.prev_cursor.unwrap()).done().build()).await?;
+        assert_eq!(ids(&first), [1, 2]);
+        assert!(!first.has_prev);
+        assert!(first.prev_cursor.is_none());
+        assert!(first.has_next);
+
+        let again = repo.find_all(cursor().next_cursor::<User>(first.next_cursor.unwrap()).done().build()).await?;
+        assert_eq!(ids(&again), [3, 4]);
+        let last = repo.find_all(cursor().next_cursor::<User>(middle.next_cursor.unwrap()).done().build()).await?;
+        assert_eq!(ids(&last), [5, 6]);
+        Ok(())
+    }
+
+    #[sqlx::test(
+        migrations = "tests/migrations",
+        fixtures(path = "fixtures", scripts("users"))
+    )]
     async fn test_cursor_basic_functionality(pool: Pool) {
         let repo = TestUserRepo { pool: &pool };
 
