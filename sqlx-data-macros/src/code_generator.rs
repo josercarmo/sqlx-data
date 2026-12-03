@@ -1177,6 +1177,16 @@ impl StreamGenerator {
 pub struct PaginatedGenerator;
 
 impl PaginatedGenerator {
+    fn count_query(pool: &TokenStream) -> TokenStream {
+        quote! {{
+            let count = built_sql.into_count()?;
+            let args = params.build_arguments(&count.bind_values)()?;
+            sqlx::query_scalar_with(sqlx::AssertSqlSafe(count.sql), args)
+                .fetch_one(#pool)
+                .await?
+        }}
+    }
+
     pub fn generate(context: &GenerationContext) -> syn::Result<TokenStream> {
         // Get the actual inner type (User from Serial<User>)
         if context.method.is_tuple_type() {
@@ -1235,16 +1245,11 @@ impl PaginatedGenerator {
                 let initial_binds = MethodSignatureGenerator::generate_initial_binds(method);
 
                 // Generate response creation logic based on pagination type
+                let count_query = Self::count_query(pool_expr);
                 let create_response = match pagination_variant.as_str() {
                     pagination::SERIAL => quote! {
                         // Generate count SQL from the Statement
-                        let count_sql = sqlx_data::build_count_query_from_sql(&built_sql.sql)?;
-                        
-                        // Build args from same bind values
-                        let count_args = make_args()?;
-                        let total_elements = sqlx::query_scalar_with(sqlx::AssertSqlSafe(count_sql), count_args)
-                            .fetch_one(#pool_expr)
-                            .await?;
+                        let total_elements = #count_query;
 
                         Ok(sqlx_data::#pagination_type::new(data, &params, total_elements))
                     },
@@ -1252,12 +1257,7 @@ impl PaginatedGenerator {
                         // Slice has optional count - inverted if logic
                         let total_elements = if !params.is_disable_total_count() {
                             // Generate count SQL from the Statement
-                            let count_sql = sqlx_data::build_count_query_from_sql(&built_sql.sql)?;
-
-                            // Build args from same bind values
-                            sqlx::query_scalar_with(sqlx::AssertSqlSafe(count_sql), make_args()?)
-                                .fetch_one(#pool_expr)
-                                .await?
+                            #count_query
                         } else {
                             0
                         };
@@ -1272,12 +1272,7 @@ impl PaginatedGenerator {
                         // Fallback for unknown pagination types - inverted if logic
                         let total_elements = if !params.is_disable_total_count() {
                             // Generate count SQL from the Statement
-                            let count_sql = sqlx_data::build_count_query_from_sql(&built_sql.sql)?;
-
-                            // Build args from same bind values
-                            sqlx::query_scalar_with(sqlx::AssertSqlSafe(count_sql), make_args()?)
-                                .fetch_one(#pool_expr)
-                                .await?
+                            #count_query
                         } else {
                             0
                         };
@@ -1316,8 +1311,8 @@ impl PaginatedGenerator {
 
                     // Execute data query using Statement
                     let data_sql = sqlx::AssertSqlSafe(::std::sync::Arc::clone(&built_sql.sql));
-                    let make_args = params.build_arguments(&built_sql.bind_values);
-                    let data = sqlx::query_as_with::<_, #inner_type, _>(data_sql, make_args()?)
+                    let data_args = params.build_arguments(&built_sql.bind_values)()?;
+                    let data = sqlx::query_as_with::<_, #inner_type, _>(data_sql, data_args)
                         .fetch_all(#pool_expr)
                         .await?;
 
@@ -1385,15 +1380,11 @@ impl PaginatedGenerator {
                 let initial_binds = MethodSignatureGenerator::generate_initial_binds(method);
 
                 // Generate response creation logic based on pagination type (compile-time optimized)
+                let count_query = Self::count_query(pool_expr);
                 let create_response = match pagination_variant.as_str() {
                     pagination::SERIAL => quote! {
                         // Generate count SQL from the Statement
-                        let count_sql = sqlx_data::build_count_query_from_sql(&built_sql.sql)?;
-
-                        // Serial always needs count - build args from same bind values
-                        let total_elements = sqlx::query_scalar_with(sqlx::AssertSqlSafe(count_sql), make_args()?)
-                            .fetch_one(#pool_expr)
-                            .await?;
+                        let total_elements = #count_query;
 
                         Ok(sqlx_data::#pagination_type::new(data, &params, total_elements))
                     },
@@ -1401,12 +1392,7 @@ impl PaginatedGenerator {
                         // Slice has optional count - inverted if logic
                         let total_elements = if !params.is_disable_total_count() {
                             // Generate count SQL from the Statement
-                            let count_sql = sqlx_data::build_count_query_from_sql(&built_sql.sql)?;
-
-                            // Build args from same bind values
-                            sqlx::query_scalar_with(sqlx::AssertSqlSafe(count_sql), make_args()?)
-                                .fetch_one(#pool_expr)
-                                .await?
+                            #count_query
                         } else {
                             0
                         };
@@ -1422,12 +1408,7 @@ impl PaginatedGenerator {
                         // Fallback for unknown pagination types - inverted if logic
                         let total_elements = if !params.is_disable_total_count() {
                             // Generate count SQL from the Statement
-                            let count_sql = sqlx_data::build_count_query_from_sql(&built_sql.sql)?;
-
-                            // Build args from same bind values
-                            sqlx::query_scalar_with(sqlx::AssertSqlSafe(count_sql), make_args()?)
-                                .fetch_one(#pool_expr)
-                                .await?
+                            #count_query
                         } else {
                             0
                         };
@@ -1471,8 +1452,8 @@ impl PaginatedGenerator {
 
                     // Execute data query using Statement
                     let data_sql = sqlx::AssertSqlSafe(::std::sync::Arc::clone(&built_sql.sql));
-                    let make_args = params.build_arguments(&built_sql.bind_values);
-                    let rows = sqlx::query_as_with::<_, QueryTuple, _>(data_sql, make_args()?)
+                    let data_args = params.build_arguments(&built_sql.bind_values)()?;
+                    let rows = sqlx::query_as_with::<_, QueryTuple, _>(data_sql, data_args)
                         .fetch_all(#pool_expr)
                         .await?;
 

@@ -17,45 +17,51 @@ pub struct BuiltSql {
     pub bind_values: Vec<FilterValue>,
 }
 
+impl BuiltSql {
+    /// Generate a count query and retain only the arguments used by it.
+    pub fn into_count(self) -> Result<Self> {
+        let numbered = super::bind_order::number_anonymous(&self.sql)?;
+        let sql = super::count::build_count_query_from_sql(&numbered)?;
+        super::bind_order::finish(sql, self.bind_values)
+    }
+}
+
 pub fn build_dynamic_sql(
     base_sql: &str,
     params: &sqlx_data_params::Params,
     initial_binds: Vec<FilterValue>,
 ) -> Result<BuiltSql> {
     super::validation::validate_fields(params)?;
-    let mut bind_values: Vec<FilterValue> = Vec::new();
-
-    // Add initial binds
-    bind_values.extend(initial_binds);
-
-    let statement_opt = crate::parse_sql(base_sql)?;
-
+    let track_binds = !initial_binds.is_empty();
+    let mut bind_values = initial_binds;
+    let base_sql = if track_binds {
+        super::bind_order::number_anonymous(base_sql)?
+    } else {
+        std::borrow::Cow::Borrowed(base_sql)
+    };
+    let statement_opt = crate::parse_sql(&base_sql)?;
     let statement_arc = statement_opt.ok_or(SqlxError::protocol(format!(
         "Failed to parse SQL: `{}`",
         base_sql
     )))?;
 
-    if params.is_empty() {
-        return Ok(BuiltSql {
-            sql: Arc::new(statement_arc.to_string()),
-            bind_values,
-        });
-    }
-
-    let mut statement = (*statement_arc).clone();
-
-    // Handle both SELECT and INSERT statements
-    match &mut statement {
-        Statement::Query(query) => {
-            process_query(query, params, &mut bind_values)?;
-            Ok(BuiltSql {
-                sql: Arc::new(statement.to_string()),
-                bind_values,
-            })
-        }
-        _ => Err(SqlxError::protocol(
-            "Only SELECT and INSERT statements are supported",
-        )),
+    let sql = if params.is_empty() {
+        statement_arc.to_string()
+    } else {
+        let mut statement = (*statement_arc).clone();
+        let Statement::Query(query) = &mut statement else {
+            return Err(SqlxError::protocol(
+                "Only SELECT and INSERT statements are supported",
+            ));
+        };
+        process_query(query, params, &mut bind_values, track_binds)?;
+        statement.to_string()
+    };
+    let sql = Arc::new(sql);
+    if track_binds {
+        super::bind_order::finish(sql, bind_values)
+    } else {
+        Ok(BuiltSql { sql, bind_values })
     }
 }
 
@@ -63,10 +69,11 @@ fn process_query(
     query: &mut Box<Query>,
     params: &sqlx_data_params::Params,
     bind_values: &mut Vec<FilterValue>,
+    track_binds: bool,
 ) -> Result<()> {
     let mut bind = |v: &FilterValue| {
         bind_values.push(v.clone());
-        let placeholder = if cfg!(feature = "mysql") {
+        let placeholder = if cfg!(feature = "mysql") && !track_binds {
             crate::PLACEHOLDER().to_owned()
         } else {
             format!("{}{}", crate::PLACEHOLDER(), bind_values.len())
@@ -665,6 +672,38 @@ mod tests {
         } else {
             numbered
         }
+    }
+
+    #[test]
+    fn reorders_union_and_order_by_binds_after_filtering() {
+        let sql = dialect_sql(
+            "SELECT id FROM users WHERE id > $1 UNION ALL SELECT id FROM users WHERE id < $2 ORDER BY CASE WHEN id = $3 THEN 0 ELSE 1 END",
+            "SELECT id FROM users WHERE id > ? UNION ALL SELECT id FROM users WHERE id < ? ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END",
+        );
+        let params = ParamsBuilder::new()
+            .filter()
+            .eq("active", true)
+            .done()
+            .build();
+        let base = vec![1.into(), 9.into(), 4.into()];
+        let data = build_dynamic_sql(sql, &params, base).unwrap();
+        assert_eq!(
+            data.sql.as_str(),
+            dialect_sql(
+                "SELECT id FROM users WHERE id > $1 AND active = $2 UNION ALL SELECT id FROM users WHERE id < $3 AND active = $4 ORDER BY CASE WHEN id = $5 THEN 0 ELSE 1 END",
+                "SELECT id FROM users WHERE id > ? AND active = ? UNION ALL SELECT id FROM users WHERE id < ? AND active = ? ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END"
+            )
+        );
+        assert_eq!(
+            data.bind_values,
+            vec![1.into(), true.into(), 9.into(), true.into(), 4.into()]
+        );
+        let count = data.into_count().unwrap();
+        assert!(!count.sql.contains("ORDER BY"));
+        assert_eq!(
+            count.bind_values,
+            vec![1.into(), true.into(), 9.into(), true.into()]
+        );
     }
 
     #[tokio::test]

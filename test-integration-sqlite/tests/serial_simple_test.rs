@@ -11,6 +11,9 @@ pub struct User {
 
 #[repository]
 trait UserRepo {
+    #[dml("SELECT id, name FROM users WHERE id >= @min_id ORDER BY CASE WHEN name = @preferred THEN 0 ELSE 1 END, id")]
+    async fn preferred_first(&self, preferred: String, min_id: i64, params: impl IntoParams) -> Result<Serial<User>>;
+
     #[dml("SELECT id, name FROM users")]
     async fn find_all_serial(&self, params: SerialParams) -> Result<Serial<User>>;
 
@@ -21,6 +24,21 @@ trait UserRepo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[sqlx::test(
+        migrations = "tests/migrations",
+        fixtures(path = "fixtures", scripts("users"))
+    )]
+    async fn count_omits_the_order_by_argument(pool: Pool) -> Result<()> {
+        let repo = TestUserRepo { pool: &pool };
+        let params = ParamsBuilder::new()
+            .filter().lte("id", 3).done()
+            .serial().page(1, 2).done().build();
+        let page = repo.preferred_first("Charlie".into(), 1, params).await?;
+        assert_eq!(page.data.iter().map(|user| user.id).collect::<Vec<_>>(), [3, 1]);
+        assert_eq!(page.total_items, 3);
+        Ok(())
+    }
 
     #[sqlx::test(
         migrations = "tests/migrations",

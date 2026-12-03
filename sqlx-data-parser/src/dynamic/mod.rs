@@ -3,6 +3,7 @@
 
 #![cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
 
+mod bind_order;
 pub mod builder;
 pub mod count;
 pub mod error;

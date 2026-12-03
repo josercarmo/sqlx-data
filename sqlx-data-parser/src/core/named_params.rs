@@ -28,17 +28,7 @@ pub fn resolve_named_parameters(
 
     // Token spans use character columns. Walk the original UTF-8 once, retaining
     // the exact spelling of literals, comments, whitespace and operators.
-    let mut positions = sql
-        .char_indices()
-        .scan(Location::new(1, 1), |pos, (byte, ch)| {
-            let start = *pos;
-            if ch == '\n' {
-                *pos = Location::new(pos.line + 1, 1);
-            } else {
-                pos.column += 1;
-            }
-            Some((start, byte))
-        });
+    let mut positions = source_positions(sql);
     for (i, token) in tokens.iter().enumerate() {
         if matches!(&token.token, Token::Placeholder(marker)
             if marker.starts_with('?') || marker.strip_prefix('$').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
@@ -79,6 +69,19 @@ pub fn resolve_named_parameters(
     }
     output.push_str(&sql[copied..]);
     Ok((output, cfg!(feature = "mysql").then_some(binds)))
+}
+
+pub(crate) fn source_positions(sql: &str) -> impl Iterator<Item = (Location, usize)> + '_ {
+    sql.char_indices()
+        .scan(Location::new(1, 1), |pos, (byte, ch)| {
+            let start = *pos;
+            if ch == '\n' {
+                *pos = Location::new(pos.line + 1, 1);
+            } else {
+                pos.column += 1;
+            }
+            Some((start, byte))
+        })
 }
 
 fn named_token<'a>(
