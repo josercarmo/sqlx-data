@@ -265,7 +265,6 @@ mod tests {
                 type_: parse_quote! { i64 },
                 is_pool: false,
                 is_dynamic_param: false,
-                is_generic: false,
             }],
             parse_quote! { Result<User> },
         );
@@ -293,7 +292,6 @@ mod tests {
                 type_: parse_quote! { i64 },
                 is_pool: false,
                 is_dynamic_param: false,
-                is_generic: false,
             }],
             parse_quote! { Result<Option<i64>> },
         );
@@ -349,7 +347,6 @@ mod tests {
                 type_: parse_quote! { f32 },
                 is_pool: false,
                 is_dynamic_param: false,
-                is_generic: false,
             }],
             parse_quote! { Result<Vec<(Option<u16>, f64)>> },
         );

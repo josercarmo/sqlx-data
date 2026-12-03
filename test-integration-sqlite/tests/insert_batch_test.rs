@@ -47,7 +47,7 @@ trait BatchInsertRepo {
     async fn insert_users_auto_id(&self, rows: Vec<(String, String, u8, Option<u16>)>) -> Result<Vec<u64>>;
 
     // Batch insert with auto-generated IDs (explicit multi_insert for comparison)
-    #[dml("INSERT INTO users (name, email, age, birth_year) VALUES (?, ?, ?, ?) RETURNING id")]
+    #[dml("INSERT INTO users (name, email, age, birth_year) VALUES (?, ?, ?, ?) RETURNING id", multi_insert)]
     async fn insert_users_auto_id_explicit(&self, rows: Vec<(String, String, u8, Option<u16>)>) -> Result<Vec<u64>>;
 
     // Basic batch insert without RETURNING
@@ -65,6 +65,9 @@ trait BatchInsertRepo {
     // Batch insert with cast in RETURNING
     #[dml("INSERT INTO users (id, name, email, age, birth_year) VALUES {{values}} RETURNING id as 'id!: Id', name, email, age as 'age: u8', birth_year as 'birth_year: u16'")]
     async fn insert_users_batch_with_cast(&self, rows: Vec<(i64, String, String, u8, Option<u16>)>) -> Result<Vec<UserCast>>;
+
+    #[dml("INSERT INTO users (name, email, age, birth_year) VALUES (?2, ?2, ?1, ?1) RETURNING id")]
+    async fn insert_with_numbered_binds(&self, rows: Vec<(i64, String)>) -> Result<Vec<i64>>;
 
     // Batch insert minimal fields
     #[dml("INSERT INTO users (name, email, age) VALUES (?, ?, ?) RETURNING id")]
@@ -144,6 +147,44 @@ impl BatchInsertRepo for TestBatchInsertApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[sqlx::test(migrations = "tests/migrations")]
+    async fn numbered_binds_follow_the_sql(pool: Pool) -> Result<()> {
+        let repo = TestBatchInsertApp { pool };
+        let ids = repo
+            .insert_with_numbered_binds(vec![(18, "alice".into()), (24, "bob".into())])
+            .await?;
+        assert_eq!(ids.len(), 2);
+        let rows: Vec<(String, String, i64, i64)> =
+            sqlx::query_as("SELECT name, email, age, birth_year FROM users ORDER BY id")
+                .fetch_all(&repo.pool)
+                .await?;
+        assert_eq!(
+            rows,
+            [
+                ("alice".into(), "alice".into(), 18, 18),
+                ("bob".into(), "bob".into(), 24, 24),
+            ]
+        );
+        Ok(())
+    }
+
+    #[sqlx::test(migrations = "tests/migrations")]
+    async fn empty_batches_follow_the_fetch_method(pool: Pool) -> Result<()> {
+        let repo = TestBatchInsertApp { pool };
+        assert_eq!(
+            repo.insert_users_with_iterables(std::iter::empty())
+                .await?
+                .rows_affected(),
+            0
+        );
+        assert!(repo.insert_with_numbered_binds(vec![]).await?.is_empty());
+        assert!(matches!(
+            repo.insert_single_user(vec![]).await,
+            Err(sqlx::Error::RowNotFound)
+        ));
+        Ok(())
+    }
 
     #[sqlx::test(migrations = "tests/migrations")]
     async fn test_insert_users_auto_id(pool: Pool) {

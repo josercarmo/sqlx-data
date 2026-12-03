@@ -95,6 +95,78 @@ pub fn extract_on_conflict_clause_from_statement(stmt: &Statement) -> Option<Str
         .map(|on_conflict| on_conflict.to_string())
 }
 
+/// Tuple indices to bind for each column in a repeated VALUES row.
+pub fn batch_bind_indices(stmt: &Statement, tuple_len: usize) -> Result<Vec<usize>> {
+    use sqlparser::ast::{Expr, SetExpr, Value};
+    use sqlparser::tokenizer::{Token, Tokenizer};
+
+    let invalid_source =
+        || ParserError::error("batch INSERT requires one VALUES row of placeholders");
+    let Statement::Insert(insert) = stmt else {
+        return Err(invalid_source());
+    };
+    let source = insert.source.as_ref().ok_or_else(invalid_source)?;
+    let SetExpr::Values(values) = source.body.as_ref() else {
+        return Err(invalid_source());
+    };
+    let [row] = values.rows.as_slice() else {
+        return Err(invalid_source());
+    };
+    if source.to_string() != source.body.to_string() {
+        return Err(invalid_source());
+    }
+
+    // A parameter in a shared ON CONFLICT or RETURNING clause cannot refer to
+    // one specific input tuple after several rows are combined.
+    let mut outside_values = insert.clone();
+    outside_values.source = None;
+    let sql = outside_values.to_string();
+    let dialect = crate::constants::database::get_dialect();
+    let tokens = Tokenizer::new(&dialect, &sql)
+        .tokenize()
+        .map_err(|e| ParserError::parse_sql(&e.to_string()))?;
+    if tokens.iter().any(|t| matches!(t, Token::Placeholder(_))) {
+        return Err(ParserError::error(
+            "batch bind parameters must appear in the VALUES row",
+        ));
+    }
+
+    let mut indices = Vec::with_capacity(row.len());
+    let mut anonymous = false;
+    let mut numbered = false;
+    for expr in row {
+        let Expr::Value(value) = expr else {
+            return Err(invalid_source());
+        };
+        let Value::Placeholder(marker) = &value.value else {
+            return Err(invalid_source());
+        };
+        let index = if marker == "?" {
+            anonymous = true;
+            indices.len()
+        } else {
+            numbered = true;
+            marker
+                .strip_prefix(['$', '?'])
+                .and_then(|n| n.parse::<usize>().ok())
+                .and_then(|n| n.checked_sub(1))
+                .ok_or_else(|| ParserError::error("expected a positional batch placeholder"))?
+        };
+        indices.push(index);
+    }
+    if anonymous && numbered {
+        return Err(ParserError::error(
+            "batch VALUES cannot mix numbered and anonymous placeholders",
+        ));
+    }
+    if indices.iter().max().copied() != tuple_len.checked_sub(1) {
+        return Err(ParserError::error(
+            "batch VALUES parameter count does not match the tuple width",
+        ));
+    }
+    Ok(indices)
+}
+
 pub fn has_complex_sql_functions_in_values(stmt: &Statement) -> bool {
     let Statement::Insert(insert) = stmt else {
         return false;
@@ -146,6 +218,19 @@ mod tests {
     #[cfg(not(feature = "postgres"))]
     fn placeholders(count: usize) -> String {
         vec!["?"; count].join(", ")
+    }
+
+    #[test]
+    fn reject_batch_sources_that_cannot_be_repeated() {
+        for sql in [
+            "INSERT INTO users (id, age) SELECT 1, 2 WHERE 1=0",
+            "INSERT INTO users (id, age) VALUES (1, 2)",
+            "INSERT INTO users (id, age) VALUES ($1, $2), ($1, $2)",
+            "INSERT INTO users (id, age) VALUES ($1, $2) RETURNING $1",
+        ] {
+            let stmt = parse_sql_for_tests(sql);
+            assert!(batch_bind_indices(&stmt, 2).is_err(), "{sql}");
+        }
     }
 
     #[test]

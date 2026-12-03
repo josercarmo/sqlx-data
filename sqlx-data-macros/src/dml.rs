@@ -230,7 +230,6 @@ pub struct DmlParameter {
     pub type_: Type,
     pub is_pool: bool,          // True if this is a SQLx Pool parameter
     pub is_dynamic_param: bool, // Dynamic parameter type for query building
-    pub is_generic: bool,       // True if this is impl trait or generic type parameter
 }
 
 impl DmlMethod {
@@ -625,14 +624,12 @@ impl DmlParser {
                         has_pool = true;
                     }
 
-                    let is_generic = Self::is_generic_type(ty, generics);
 
                     parameters.push(DmlParameter {
                         name: ident.ident.to_string(),
                         type_: (**ty).clone(),
                         is_pool,
                         is_dynamic_param,
-                        is_generic,
                     });
                 }
             }
@@ -710,27 +707,6 @@ impl DmlParser {
 
         // Check for Connection types (SqliteConnection, PgConnection, MySqlConnection, Connection)
         segment_name.ends_with("Connection")
-    }
-
-    /// Check if a type is a generic type that doesn't support .is_empty()
-    fn is_generic_type(ty: &syn::Type, generics: &syn::Generics) -> bool {
-        match ty {
-            // impl IntoIterator types don't support .is_empty()
-            syn::Type::ImplTrait(_) => true,
-            // Check if it's a generic parameter
-            syn::Type::Path(path) => {
-                if path.path.segments.len() == 1 && path.path.segments[0].arguments.is_empty() {
-                    let param_name = path.path.segments[0].ident.to_string();
-                    // Check if this type name is a generic parameter
-                    generics.params.iter().any(|param| {
-                        matches!(param, syn::GenericParam::Type(type_param) if type_param.ident == param_name)
-                    })
-                } else {
-                    false // Multi-segment path or with generics - concrete type
-                }
-            }
-            _ => false,
-        }
     }
 
     /// Check if a generic type name has sqlx::Executor bound in inline bounds or where clause
@@ -1610,21 +1586,18 @@ mod tests {
                 type_: syn::parse_quote! { String },
                 is_pool: false,
                 is_dynamic_param: false,
-                is_generic: false,
             },
             DmlParameter {
                 name: "age".to_string(),
                 type_: syn::parse_quote! { i32 },
                 is_pool: false,
                 is_dynamic_param: false,
-                is_generic: false,
             },
             DmlParameter {
                 name: "pool".to_string(),
                 type_: syn::parse_quote! { &Pool<Sqlite> },
                 is_pool: true,
                 is_dynamic_param: false,
-                is_generic: false,
             },
         ];
 
@@ -1698,21 +1671,18 @@ mod tests {
                 type_: syn::parse_quote! { String },
                 is_pool: false,
                 is_dynamic_param: false,
-                is_generic: false,
             },
             DmlParameter {
                 name: "age".to_string(),
                 type_: syn::parse_quote! { i32 },
                 is_pool: false,
                 is_dynamic_param: false,
-                is_generic: false,
             },
             DmlParameter {
                 name: "pool".to_string(),
                 type_: syn::parse_quote! { &Pool<MySql> },
                 is_pool: true,
                 is_dynamic_param: false,
-                is_generic: false,
             },
         ];
 

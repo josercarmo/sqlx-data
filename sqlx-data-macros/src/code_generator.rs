@@ -362,7 +362,17 @@ impl MultiRowInsertGenerator {
         let tuple_param = MethodSignatureGenerator::detect_tuple_multi_insert_param(method)
             .ok_or_else(|| method_error(method, "Multi-insert requires a tuple parameter"))?;
 
-        let validation_code = Self::generate_validation(context, tuple_param)?;
+        if method.parameters.iter().filter(|p| !p.is_pool).count() != 1 {
+            return Err(method_error(
+                method,
+                "batch INSERT expects one iterable of tuples and an optional executor",
+            ));
+        }
+        let validation_code = if method.is_unchecked {
+            TokenStream::new()
+        } else {
+            Self::generate_validation(context, tuple_param)?
+        };
         let query_builder_code = Self::generate_query_builder(context, tuple_param)?;
 
         Ok(quote_spanned! { method.method_span() =>
@@ -382,20 +392,8 @@ impl MultiRowInsertGenerator {
 
         let tuple_types = Self::get_tuple_types(&tuple_param.type_, method)?;
 
-        let var_decls: Vec<_> = tuple_types
-            .iter()
-            .enumerate()
-            .map(|(i, ty)| {
-                let var = format_ident!("arg{}", i);
-                quote! { let #var: #ty = Default::default(); }
-            })
-            .collect();
-
         let binds: Vec<_> = (0..tuple_types.len())
-            .map(|i| {
-                let var = format_ident!("arg{}", i);
-                quote! { #var }
-            })
+            .map(|i| format_ident!("arg{}", i))
             .collect();
 
         let inner_type = context.method.get_return_inner_type();
@@ -421,8 +419,7 @@ impl MultiRowInsertGenerator {
         Ok(quote! {
             sqlx_data::compile_time_only!({
                 #tuple_struct
-                #(#var_decls)*
-                let _ = #validation;
+                let _ = |#(#binds: #tuple_types),*| { let _ = #validation; };
             });
         })
     }
@@ -439,20 +436,24 @@ impl MultiRowInsertGenerator {
             .as_ref()
             .ok_or_else(|| error("SQL statement not available"))?;
 
-        if sqlx_data_parser::has_complex_sql_functions_in_values(stmt) {
-            return Err(error("SQL functions in VALUES clause not supported"));
-        }
-
         let insert_part =
             sqlx_data_parser::extract_insert_base_from_statement(stmt).map_err(core_error)?;
 
         let tuple_types = Self::get_tuple_types(&tuple_param.type_, method)?;
         let is_ref = Self::has_reference_in_tuple_items(&tuple_param.type_, method)?;
 
-        let bind_calls: Vec<_> = (0..tuple_types.len())
-            .map(|i| {
-                let idx = syn::Index::from(i);
-                if is_ref {
+        let indices =
+            sqlx_data_parser::batch_bind_indices(stmt, tuple_types.len()).map_err(core_error)?;
+        let mut remaining = vec![0usize; tuple_types.len()];
+        for &index in &indices {
+            remaining[index] += 1;
+        }
+        let bind_calls: Vec<_> = indices
+            .into_iter()
+            .map(|index| {
+                remaining[index] -= 1;
+                let idx = syn::Index::from(index);
+                if is_ref || remaining[index] > 0 {
                     quote! { push_bind(&tuple.#idx) }
                 } else {
                     quote! { push_bind(tuple.#idx) }
@@ -475,50 +476,19 @@ impl MultiRowInsertGenerator {
 
         let execution = Self::build_execution(context)?;
 
-        // Generate appropriate empty check based on fetch method and query type
-        let empty_return = if tuple_param.is_generic {
-            // For generic types (impl IntoIterator, generic params), don't generate empty check
-            quote! {}
-        } else {
-            match context.fetch_method {
-                FetchMethod::Execute => quote! {
-                    if #param_name.is_empty() {
-                        return Ok(sqlx_data::QueryResult::default());
-                    }
-                },
-                FetchMethod::FetchAll => match context.query_type {
-                    QueryType::QueryScalar | QueryType::QueryAs => quote! {
-                        if #param_name.is_empty() {
-                            return Ok(Vec::new());
-                        }
-                    },
-                    _ => quote! {
-                        if #param_name.is_empty() {
-                            return Ok(sqlx_data::QueryResult::default());
-                        }
-                    },
-                },
-                FetchMethod::FetchOne => quote! {
-                    // No empty check for FetchOne - let it fail naturally
-                },
-                FetchMethod::FetchOptional => quote! {
-                    if #param_name.is_empty() {
-                        return Ok(None);
-                    }
-                },
-                _ => quote! {
-                    if #param_name.is_empty() {
-                        return Ok(sqlx_data::QueryResult::default());
-                    }
-                },
-            }
+        let empty_return = match context.fetch_method {
+            FetchMethod::FetchOne => quote! { Err(sqlx_data::Error::RowNotFound) },
+            _ => quote! { Ok(Default::default()) },
         };
 
         Ok(quote! {
             {
-                #empty_return
+                let mut rows = IntoIterator::into_iter(#param_name).peekable();
+                if rows.peek().is_none() {
+                    return #empty_return;
+                }
                 let mut qb = sqlx::QueryBuilder::<sqlx_data::DB>::new(#insert_part);
-                qb.push_values(#param_name, |mut b, tuple| { #bind_chain; });
+                qb.push_values(rows, |mut b, tuple| { #bind_chain; });
                 #on_conflict
                 #returning
                 #execution
