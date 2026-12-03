@@ -773,7 +773,9 @@ impl QueryScalarGenerator {
         let fetch = quote! { sqlx::query_scalar!(#sql, #(#param_names),*) #fetch_call.await };
         let optional_column = matches!(fetch_method, FetchMethod::FetchOptional)
             || (matches!(fetch_method, FetchMethod::FetchAll)
-                && method.return_type().is_some_and(TypeAnalyzer::is_vec_option_type));
+                && method
+                    .return_type()
+                    .is_some_and(TypeAnalyzer::is_vec_option_type));
 
         if !needs_casting && !optional_column {
             return Ok(quote_spanned! { method.method_span() => #fetch });
@@ -784,23 +786,24 @@ impl QueryScalarGenerator {
             // SQLx infers either T or Option<T> from the database column.
             (true, true) => quote! { |column| {
                 use sqlx_data::macros::OptionalScalar as _;
-                column.into_optional_scalar().map(|value| #cast)
+                column.into_optional_scalar().map(|value| #cast).transpose()
             } },
-            (true, false) => quote! { Into::into },
+            (true, false) => quote! { |value| Ok::<_, sqlx_data::Error>(Into::into(value)) },
             _ => quote! { |value| #cast },
         };
 
         let result = match fetch_method {
-            FetchMethod::FetchAll => quote! { rows.into_iter().map(#convert).collect() },
-            FetchMethod::FetchOptional => quote! { rows.and_then(#convert) },
-            _ => quote! { (#convert)(rows) },
+            FetchMethod::FetchAll => {
+                quote! { rows.into_iter().map(#convert).collect::<sqlx_data::Result<Vec<_>>>()? }
+            }
+            FetchMethod::FetchOptional => quote! { rows.map(#convert).transpose()?.flatten() },
+            _ => quote! { (#convert)(rows)? },
         };
         Ok(quote_spanned! { method.method_span() =>
             let rows = #fetch?;
             Ok(#result)
         })
     }
-
 }
 
 /// Generates raw query! calls
@@ -1564,8 +1567,8 @@ impl PaginatedGenerator {
 
                     let data: Vec<_> = rows
                         .into_iter()
-                        .map(|row| (#(#tuple_conversion_row),*))
-                        .collect();
+                        .map(|row| Ok((#(#tuple_conversion_row),*)))
+                        .collect::<sqlx_data::Result<Vec<_>>>()?;
 
                     // Create response based on pagination type
                     #create_response
@@ -1677,8 +1680,8 @@ impl TupleConversionGenerator {
             FetchMethod::FetchAll => {
                 quote! {
                     Ok(rows.into_iter()
-                        .map(|row| (#(#conversions),*))
-                        .collect())
+                        .map(|row| Ok((#(#conversions),*)))
+                        .collect::<sqlx_data::Result<Vec<_>>>()?)
                 }
             }
             FetchMethod::FetchOne => {
@@ -1688,7 +1691,7 @@ impl TupleConversionGenerator {
             }
             FetchMethod::FetchOptional => {
                 quote! {
-                    Ok(row_option.map(|row| (#(#conversions),*)))
+                    Ok(row_option.map(|row| Ok::<_, sqlx_data::Error>((#(#conversions),*))).transpose()?)
                 }
             }
             FetchMethod::Execute => {
@@ -1729,27 +1732,24 @@ fn generate_conversion_expr(
 
     if is_option {
         let cast = cast_expr(quote! { value }, target_type);
-        quote! { #value_expr.map(|value| #cast) }
+        quote! { #value_expr.map(|value| #cast).transpose()? }
     } else {
-        cast_expr(value_expr, target_type)
+        let cast = cast_expr(value_expr, target_type);
+        quote! { #cast? }
     }
 }
 
 
 fn cast_expr(value: TokenStream, target: &syn::Type) -> TokenStream {
-    if is_bool(target) {
-        quote! {
-            #value != 0
-        }
+    if matches!(target, syn::Type::Path(p) if TypeAnalyzer::path_ends_with(&p.path, "bool")) {
+        quote! { Ok::<_, sqlx_data::Error>(#value != 0) }
+    } else if matches!(target, syn::Type::Path(p) if TypeAnalyzer::path_ends_with(&p.path, "f32")) {
+        quote! { Ok::<_, sqlx_data::Error>(#value as #target) }
     } else {
         quote! {
-            #value as #target
+            <#target>::try_from(#value).map_err(|error| sqlx_data::Error::Decode(::std::boxed::Box::new(error)))
         }
     }
-}
-
-fn is_bool(ty: &syn::Type) -> bool {
-    matches!(ty, syn::Type::Path(p) if p.path.is_ident("bool"))
 }
 
 impl DocumentationGenerator {

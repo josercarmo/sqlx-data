@@ -545,7 +545,7 @@ impl CodeGenerationTests {
                     ));
                 }
                 // Check that i64 -> u16 casting is present (SQLite uses i64 for all integers)
-                if !code_str.contains("as u16") {
+                if !code_str.contains("< u16 > :: try_from") {
                     return Err(TestError::AssertionError(
                         "Generated code should contain u16 casting".to_string(),
                     ));

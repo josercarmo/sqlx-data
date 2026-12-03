@@ -327,7 +327,7 @@ mod tests {
         // Verify that f64 -> f32 casting is present (SQLite returns f64 for AVG)
         assert!(generated_code.contains("as f32"));
         // Verify that i64 -> u16 casting is present for Option<u16> (SQLite uses i64 for integers)
-        assert!(generated_code.contains("as u16"));
+        assert!(generated_code.contains("< u16 > :: try_from"));
         assert!(generated_code.contains("group_avg_query"));
         assert!(generated_code.contains("QueryTuple"));
     }
@@ -358,7 +358,7 @@ mod tests {
         eprintln!("Generated Code for f64 casting:\\n{}", generated_code);
 
         // Verify that i64 -> u16 casting is present for Option<u16> (SQLite uses i64 for integers)
-        assert!(generated_code.contains("as u16"));
+        assert!(generated_code.contains("< u16 > :: try_from"));
         assert!(generated_code.contains("group_having_avg_query"));
         assert!(generated_code.contains("QueryTuple"));
     }
@@ -384,7 +384,7 @@ mod tests {
 
         // i64 shouldn't need casting (i64 -> i64)
         // usize should need casting (i64 -> usize) in SQLite
-        assert!(generated_code.contains("as usize"));
+        assert!(generated_code.contains("< usize > :: try_from"));
         assert!(generated_code.contains("count_by_year_query"));
     }
 

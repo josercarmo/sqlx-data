@@ -1,4 +1,4 @@
-use sqlx_data::{Pool, Result, dml, repo};
+use sqlx_data::{IntoParams, ParamsBuilder, Pool, Result, Serial, dml, repo};
 
 // Repository trait with extensive casting stress tests
 #[repo]
@@ -11,6 +11,15 @@ trait CastingStressRepo {
 
     #[dml("SELECT wide FROM scalar_widths ORDER BY id")]
     async fn all_wide(&self) -> Result<Vec<Option<u64>>>;
+
+    #[dml("SELECT wide FROM scalar_widths WHERE id = ?")]
+    async fn wide_as_byte(&self, id: i64) -> Result<u8>;
+
+    #[dml("SELECT id, wide FROM scalar_widths ORDER BY id")]
+    async fn byte_rows(&self) -> Result<Vec<(i64, u8)>>;
+
+    #[dml("SELECT id, wide FROM scalar_widths ORDER BY id")]
+    async fn byte_page(&self, params: impl IntoParams) -> Result<Serial<(i64, u8)>>;
 
     // ===============================================
     // MATHEMATICAL FUNCTION STRESS TESTS
@@ -288,6 +297,50 @@ impl CastingStressRepo for CastingStressApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[sqlx::test(migrations = "tests/migrations")]
+    async fn integer_conversions_reject_out_of_range_values(pool: Pool) -> Result<()> {
+        sqlx::query("INSERT INTO scalar_widths VALUES (1, -1, 255), (2, NULL, 256)")
+            .execute(&pool)
+            .await?;
+        let repo = CastingStressApp { pool };
+
+        assert_eq!(repo.wide_as_byte(1).await?, 255);
+        assert!(matches!(
+            repo.wide_as_byte(2).await,
+            Err(sqlx::Error::Decode(_))
+        ));
+        assert!(matches!(
+            repo.find_narrow(1).await,
+            Err(sqlx::Error::Decode(_))
+        ));
+        assert!(matches!(
+            repo.all_narrow().await,
+            Err(sqlx::Error::Decode(_))
+        ));
+        assert!(matches!(
+            repo.byte_rows().await,
+            Err(sqlx::Error::Decode(_))
+        ));
+        let page = ParamsBuilder::new().serial().page(1, 5).done().build();
+        assert!(matches!(
+            repo.byte_page(page).await,
+            Err(sqlx::Error::Decode(_))
+        ));
+        let page = ParamsBuilder::new()
+            .filter()
+            .eq("id", u64::MAX)
+            .done()
+            .serial()
+            .page(1, 5)
+            .done()
+            .build();
+        assert!(matches!(
+            repo.byte_page(page).await,
+            Err(sqlx::Error::Encode(_))
+        ));
+        Ok(())
+    }
 
     #[sqlx::test(migrations = "tests/migrations")]
     async fn optional_integers_preserve_nulls_and_widths(pool: Pool) -> Result<()> {

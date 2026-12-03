@@ -75,6 +75,8 @@ macro_rules! impl_filter_encoding {
             fn encode_by_ref(&self, buf: &mut DbArgumentBuffer<'_>) -> Result<IsNull, BoxDynError> {
                 match self {
                     $( $(#[$attr])* $variant => Encode::<DB>::encode_by_ref($native, buf), )+
+                    #[cfg(not(feature = "mysql"))]
+                    FilterValue::UInt(value) => Encode::<DB>::encode_by_ref(&i64::try_from(*value)?, buf),
                     FilterValue::Array(_) => Err("Array binding not supported".into()),
                 }
             }
@@ -85,6 +87,8 @@ macro_rules! impl_filter_encoding {
                 }
                 match self {
                     $( $(#[$attr])* $variant => Some(native_type($native)), )+
+                    #[cfg(not(feature = "mysql"))]
+                    FilterValue::UInt(_) => Some(<i64 as Type<DB>>::type_info()),
                     FilterValue::Array(_) => None,
                 }
             }
@@ -97,8 +101,6 @@ impl_filter_encoding! {
     FilterValue::Int(i) => i,
     #[cfg(feature = "mysql")]
     FilterValue::UInt(u) => u,
-    #[cfg(not(feature = "mysql"))]
-    FilterValue::UInt(u) => &(*u as i64),
     #[cfg(feature = "postgres")]
     FilterValue::Bool(b) => b,
     #[cfg(not(feature = "postgres"))]
@@ -241,6 +243,17 @@ mod tests {
             let date = NaiveDate::from_ymd_opt(2025, 1, 1).unwrap();
             assert_native(FilterValue::NaiveDate(date), date);
         }
+    }
+
+    #[test]
+    #[cfg(not(feature = "mysql"))]
+    fn unsigned_arguments_must_fit_the_driver_integer() {
+        let bind = |value| bind_filter_values(&[FilterValue::UInt(value)]);
+        assert!(bind(i64::MAX as u64).is_ok());
+        assert!(matches!(
+            bind(i64::MAX as u64 + 1),
+            Err(SqlxError::Encode(_))
+        ));
     }
 
     #[test]
