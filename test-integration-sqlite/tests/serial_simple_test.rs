@@ -26,6 +26,22 @@ mod tests {
         migrations = "tests/migrations",
         fixtures(path = "fixtures", scripts("users"))
     )]
+    async fn not_in_excludes_the_listed_ids(pool: Pool) -> Result<()> {
+        let repo = TestUserRepo { pool: &pool };
+        let params = ParamsBuilder::new()
+            .filter().lte("id", 3).not_in("id", [2]).done()
+            .sort().asc("id").done()
+            .serial().page(1, 3).done().build();
+        let page = repo.find_all_builder(params).await?;
+        assert_eq!(page.data.iter().map(|user| user.id).collect::<Vec<_>>(), [1, 3]);
+        assert_eq!(page.total_items, 2);
+        Ok(())
+    }
+
+    #[sqlx::test(
+        migrations = "tests/migrations",
+        fixtures(path = "fixtures", scripts("users"))
+    )]
     async fn test_serial_params_direct(pool: Pool) {
         let repo = TestUserRepo { pool: &pool };
 

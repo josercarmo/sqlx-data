@@ -262,45 +262,22 @@ where
                 }
                 FilterOperator::IsNull => where_filters.push(is_null(&filter.field)),
                 FilterOperator::IsNotNull => where_filters.push(is_not_null(&filter.field)),
-                FilterOperator::In => {
-                    if let FilterValue::Array(arr) = &filter.value {
-                        if arr.is_empty() {
-                            return Err(invalid_argument(
-                                "In operator requires at least 1 value, got empty array",
-                            ));
-                        }
-                        let mut placeholders = Vec::with_capacity(arr.len());
-                        for value in arr {
-                            placeholders.push(bind(value)?);
-                        }
-
-                        where_filters.push(in_list(&filter.field, placeholders, filter.not));
-                    } else {
+                FilterOperator::In | FilterOperator::NotIn => {
+                    let FilterValue::Array(values) = &filter.value else {
                         return Err(invalid_argument(format!(
-                            "In operator requires an array of values, got {:?}",
-                            filter.value
+                            "{:?} operator requires an array of values, got {:?}",
+                            filter.operator, filter.value
+                        )));
+                    };
+                    if values.is_empty() {
+                        return Err(invalid_argument(format!(
+                            "{:?} operator requires at least 1 value, got empty array",
+                            filter.operator
                         )));
                     }
-                }
-                FilterOperator::NotIn => {
-                    if let FilterValue::Array(arr) = &filter.value {
-                        if arr.is_empty() {
-                            return Err(invalid_argument(
-                                "NotIn operator requires at least 1 value, got empty array",
-                            ));
-                        }
-                        let mut placeholders = Vec::with_capacity(arr.len());
-                        for value in arr {
-                            placeholders.push(bind(value)?);
-                        }
-
-                        where_filters.push(in_list(&filter.field, placeholders, filter.not));
-                    } else {
-                        return Err(invalid_argument(format!(
-                            "NotIn operator requires an array of values, got {:?}",
-                            filter.value
-                        )));
-                    }
+                    let placeholders = values.iter().map(&mut *bind).collect::<Result<Vec<_>>>()?;
+                    let negated = matches!(filter.operator, FilterOperator::NotIn) ^ filter.not;
+                    where_filters.push(in_list(&filter.field, placeholders, negated));
                 }
                 FilterOperator::Contains => {
                     // Contains should add wildcards: user provides "abc", we bind "%abc%"
