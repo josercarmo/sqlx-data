@@ -109,7 +109,7 @@ trait TupleRepo {
 
     // Complex CASE with casting in tuple
     #[dml(
-        "SELECT CASE WHEN age < 20 THEN 1 WHEN age < 40 THEN 2 ELSE 3 END as age_group, COUNT(*) as count FROM users GROUP BY age_group"
+        "SELECT CASE WHEN age < 20 THEN 1 WHEN age < 40 THEN 2 ELSE 3 END as 'age_group!', COUNT(*) as 'count!' FROM users GROUP BY 1"
     )]
     async fn case_group_count(&self) -> Result<Vec<(u8, u32)>>;
 

@@ -127,7 +127,7 @@ trait ProductionUserRepo {
                WHEN age < 25 THEN 'Young'
                WHEN age < 50 THEN 'Adult'
                ELSE 'Senior'
-           END as age_bracket,
+           END as \"age_bracket!\",
            COUNT(*) as user_count,
            AVG(CAST(birth_year as REAL)) as avg_birth_year
            FROM users
@@ -249,10 +249,10 @@ trait ProductionUserRepo {
     // Test GROUP BY with alias reference (tests our GROUP BY alias expansion fix)
     #[dml(
         "SELECT
-           CASE WHEN age < 25 THEN 'Young' ELSE 'Old' END as age_bracket,
+           CASE WHEN age < 25 THEN 'Young' ELSE 'Old' END as \"age_bracket!\",
            COUNT(*) as user_count
            FROM users
-           GROUP BY age_bracket"
+           GROUP BY \"age_bracket!\""
     )]
     async fn find_simple_age_groups(&self, pageable: SerialParams)
     -> Result<Serial<(String, i64)>>;
@@ -260,10 +260,10 @@ trait ProductionUserRepo {
     // Test GROUP BY with HAVING and alias (comprehensive test)
     #[dml(
         "SELECT
-           CASE WHEN age < 30 THEN 'Young' ELSE 'Mature' END as category,
+           CASE WHEN age < 30 THEN 'Young' ELSE 'Mature' END as \"category!\",
            COUNT(*) as total
            FROM users
-           GROUP BY category
+           GROUP BY \"category!\"
            HAVING COUNT(*) >= $1"
     )]
     async fn find_age_categories_with_min_count(
