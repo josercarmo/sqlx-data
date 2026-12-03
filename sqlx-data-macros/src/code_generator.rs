@@ -217,39 +217,55 @@ impl MethodSignatureGenerator {
 
     /// Helper function to generate parameter names for calling (only query params)
     pub fn generate_param_names(method: &DmlMethod) -> Vec<syn::Ident> {
-        method
-            .parameters
-            .iter()
-            .filter(|p| !p.is_pool && !p.is_dynamic_param) // Exclude pool and dynamic parameters
-            .map(|p| format_ident!("{}", p.name))
-            .collect()
-    }
-
-    /// Generate initial_binds for build_dynamic_sql
-    pub fn generate_initial_binds(method: &DmlMethod) -> TokenStream {
-        let query_params: Vec<_> = method
+        let names: Vec<_> = method
             .parameters
             .iter()
             .filter(|p| !p.is_pool && !p.is_dynamic_param)
-            .enumerate()
+            .map(|p| format_ident!("{}", p.name))
             .collect();
-
-        if query_params.is_empty() {
-            quote! { Vec::with_capacity(0) }
-        } else {
-            let param_bindings = query_params.iter().map(|(_index, param)| {
-                let param_name = format_ident!("{}", param.name);
-                quote! {
-                    sqlx_data::FilterValue::from(#param_name)
-                }
-            });
-
-            quote! {
-                [
-                    #(#param_bindings),*
-                ].into()
-            }
+        match &method.named_bind_order {
+            Some(order) => order.iter().map(|&index| names[index].clone()).collect(),
+            None => names,
         }
+    }
+
+    fn bind_calls(names: &[syn::Ident]) -> Vec<TokenStream> {
+        let mut seen = std::collections::HashSet::new();
+        let repeated: std::collections::HashSet<_> =
+            names.iter().filter(|name| !seen.insert(*name)).collect();
+        names
+            .iter()
+            .map(|name| {
+                if repeated.contains(name) {
+                    quote! { .bind(&#name) }
+                } else {
+                    quote! { .bind(#name) }
+                }
+            })
+            .collect()
+    }
+
+    /// Convert each initial argument once, duplicating only repeated wire values.
+    pub fn generate_initial_binds(method: &DmlMethod) -> TokenStream {
+        let names = Self::generate_param_names(method);
+        let mut seen = std::collections::HashSet::new();
+        let conversions = names.iter().filter(|name| seen.insert(*name)).map(|name| {
+            quote! { let #name = sqlx_data::FilterValue::from(#name); }
+        });
+        let mut remaining = std::collections::HashSet::new();
+        let mut values: Vec<_> = names
+            .iter()
+            .rev()
+            .map(|name| {
+                if remaining.insert(name) {
+                    quote! { #name }
+                } else {
+                    quote! { #name.clone() }
+                }
+            })
+            .collect();
+        values.reverse();
+        quote! {{ #(#conversions)* vec![#(#values),*] }}
     }
 
     /// Detect tuple-based multi-insert parameter
@@ -657,7 +673,7 @@ Columns found: {:?}",
         let cleaned_sql = clean_sqlx_cast_syntax_for_runtime(&sql);
 
         if method.is_unchecked {
-            let bind_calls = param_names.iter().map(|param| quote! { .bind(#param) });
+            let bind_calls = MethodSignatureGenerator::bind_calls(param_names);
             return Ok(quote_spanned! { method.method_span() =>
                 #[derive(sqlx::FromRow)]
                 struct QueryTuple {
@@ -695,7 +711,7 @@ Columns found: {:?}",
         let cleaned_sql = clean_sqlx_cast_syntax_for_runtime(&sql);
 
         if method.is_unchecked {
-            let bind_calls = param_names.iter().map(|param| quote! { .bind(#param) });
+            let bind_calls = MethodSignatureGenerator::bind_calls(param_names);
 
             // For QueryResult types, use plain sqlx::query() not query_as()
             let target_type_str = inner_type.to_token_stream().to_string();
@@ -744,7 +760,7 @@ impl QueryScalarGenerator {
         let cleaned_sql = clean_sqlx_cast_syntax_for_runtime(&sql);
 
         if method.is_unchecked {
-            let bind_calls = param_names.iter().map(|param| quote! { .bind(#param) });
+            let bind_calls = MethodSignatureGenerator::bind_calls(param_names);
             return Ok(quote_spanned! { method.method_span() =>
                 sqlx::query_scalar(#cleaned_sql)
                     #(#bind_calls)*
@@ -832,7 +848,7 @@ impl QueryGenerator {
 
             FetchMethod::Execute if method.is_unchecked => {
                 // For unchecked execute queries, always map to () since FetchMethod::Execute expects ()
-                let bind_calls = param_names.iter().map(|param| quote! { .bind(#param) });
+                let bind_calls = MethodSignatureGenerator::bind_calls(param_names);
                 Ok(quote_spanned! { method.method_span() =>
                     sqlx::query(#cleaned_sql)
                         #(#bind_calls)*
@@ -844,7 +860,7 @@ impl QueryGenerator {
 
             _ if method.is_unchecked => {
                 // For unchecked non-execute queries, use .map(|_| ()) for compatibility
-                let bind_calls = param_names.iter().map(|param| quote! { .bind(#param) });
+                let bind_calls = MethodSignatureGenerator::bind_calls(param_names);
                 Ok(quote_spanned! { method.method_span() =>
                     sqlx::query(#cleaned_sql)
                         #(#bind_calls)*
@@ -1113,151 +1129,46 @@ impl StreamGenerator {
     pub fn generate(context: &GenerationContext) -> syn::Result<TokenStream> {
         let method = context.method;
 
-        // Extract the inner type from Stream<Item = Result<T, E>> → Result<T, E>
-        let stream_item_type = method.get_return_inner_type();
-
-        // Extract T from Result<T, E> → T (the actual data type: User, i32, (i64, String), etc.)
-        let actual_data_type = method.get_ok_type().unwrap_or(stream_item_type);
-
-        // Debug: Type extraction working correctly
-        // stream_item_type should be Result<T>, actual_data_type should be T
-
-        // Determine if it's tuple, struct, or scalar based on the actual data type
-        if method.is_tuple_type() {
-            Self::generate_tuple_stream(context, actual_data_type)
-        } else if matches!(context.query_type, QueryType::QueryScalar) {
-            Self::generate_scalar_stream(context, actual_data_type)
+        let item = method
+            .get_ok_type()
+            .unwrap_or_else(|| method.get_return_inner_type());
+        let names = &context.param_names;
+        let sql = &method.sql_content;
+        let runtime_sql = clean_sqlx_cast_syntax_for_runtime(sql);
+        let fetch = &context.fetch_call;
+        let binds = MethodSignatureGenerator::bind_calls(names);
+        let scalar =
+            !method.is_tuple_type() && matches!(context.query_type, QueryType::QueryScalar);
+        let validate = if method.is_unchecked {
+            quote! {}
+        } else if method.is_tuple_type() {
+            let inferred = sqlx_data_parser::infer_columns_from_stmt(
+                method
+                    .statement
+                    .as_ref()
+                    .ok_or_else(|| error("SQL statement not available"))?,
+            )
+            .map_err(core_error)?;
+            let types = method.parse_tuple_types()?;
+            let fields =
+                TupleConversionGenerator::generate_struct_fields(&inferred.columns, &types);
+            quote! {
+                struct QueryTuple { #(#fields),* }
+                let _ = sqlx::query_as!(QueryTuple, #sql, #(#names),*);
+            }
+        } else if scalar {
+            quote! { let _ = sqlx::query_scalar!(#sql, #(#names),*); }
         } else {
-            Self::generate_struct_stream(context, actual_data_type)
-        }
-    }
-
-    fn generate_tuple_stream(
-        context: &GenerationContext,
-        tuple_type: &syn::Type,
-    ) -> syn::Result<TokenStream> {
-        let method = context.method;
-        let param_names = &context.param_names;
-        let fetch_call = &context.fetch_call;
-        let sql = &method.sql_content;
-        let cleaned_sql = clean_sqlx_cast_syntax_for_runtime(sql);
-
-        // Parse SQL to infer columns for validation
-        let inferred = sqlx_data_parser::infer_columns_from_stmt(
-            method
-                .statement
-                .as_ref()
-                .ok_or_else(|| error("SQL statement not available"))?,
-        )
-        .map_err(core_error)?;
-
-        let tuple_types = method.parse_tuple_types()?;
-        let struct_fields =
-            TupleConversionGenerator::generate_struct_fields(&inferred.columns, &tuple_types);
-        //let tuple_conversion_row = TupleConversionGenerator::generate_conversion_row(&inferred.columns, &tuple_types);
-
-        if method.is_unchecked {
-            let bind_calls = param_names.iter().map(|param| quote! { .bind(#param) });
-            return Ok(quote_spanned! { method.method_span() =>
-
-                sqlx::query_as::<_, #tuple_type>(#cleaned_sql)
-                    #(#bind_calls)*
-                    #fetch_call
-            });
-        }
-
-        let bind_calls = param_names.iter().map(|param| quote! { .bind(#param) });
-
-        // Clean SQL for runtime (remove SQLx cast syntax)
-        let cleaned_sql = clean_sqlx_cast_syntax_for_runtime(sql);
-
+            quote! { let _ = sqlx::query_as!(#item, #sql, #(#names),*); }
+        };
+        let decode = if scalar {
+            quote! { |row| sqlx::Row::try_get(&row, 0usize) }
+        } else {
+            quote! { |row| <#item as sqlx::FromRow<_>>::from_row(&row) }
+        };
         Ok(quote_spanned! { method.method_span() =>
-            // Compile-time validation - uses original SQL with cast syntax
-            sqlx_data::compile_time_only! {
-                struct QueryTuple {
-                    #(#struct_fields),*
-                }
-                let _ = sqlx::query_as!(QueryTuple, #sql, #(#param_names),*);
-            }
-
-            // Runtime execution - uses cleaned SQL without cast syntax
-            sqlx::query_as::<_, #tuple_type>(#cleaned_sql)
-                #(#bind_calls)*
-                #fetch_call
-        })
-    }
-
-    fn generate_scalar_stream(
-        context: &GenerationContext,
-        _scalar_type: &syn::Type,
-    ) -> syn::Result<TokenStream> {
-        let method = context.method;
-        let param_names = &context.param_names;
-        let fetch_call = &context.fetch_call;
-        let sql = &method.sql_content;
-        let cleaned_sql = clean_sqlx_cast_syntax_for_runtime(sql);
-
-        if method.is_unchecked {
-            let bind_calls = param_names.iter().map(|param| quote! { .bind(#param) });
-            return Ok(quote_spanned! { method.method_span() =>
-                sqlx::query_scalar(#cleaned_sql)
-                    #(#bind_calls)*
-                    #fetch_call
-            });
-        }
-
-        let bind_calls = param_names.iter().map(|param| quote! { .bind(#param) });
-
-        // Clean SQL for runtime (remove SQLx cast syntax)
-        let cleaned_sql = clean_sqlx_cast_syntax_for_runtime(sql);
-
-        Ok(quote_spanned! { method.method_span() =>
-            // Compile-time validation - uses original SQL with cast syntax
-            sqlx_data::compile_time_only! {
-                let _ = sqlx::query_scalar!(#sql, #(#param_names),*);
-            }
-
-            // Runtime execution - uses cleaned SQL without cast syntax
-            sqlx::query_scalar(#cleaned_sql)
-                #(#bind_calls)*
-                #fetch_call
-        })
-    }
-
-    fn generate_struct_stream(
-        context: &GenerationContext,
-        struct_type: &syn::Type,
-    ) -> syn::Result<TokenStream> {
-        let method = context.method;
-        let param_names = &context.param_names;
-        let fetch_call = &context.fetch_call;
-        let sql = &method.sql_content;
-        let cleaned_sql = clean_sqlx_cast_syntax_for_runtime(sql);
-
-        if method.is_unchecked {
-            let bind_calls = param_names.iter().map(|param| quote! { .bind(#param) });
-            return Ok(quote_spanned! { method.method_span() =>
-                sqlx::query_as::<_, #struct_type>(#cleaned_sql)
-                    #(#bind_calls)*
-                    #fetch_call
-            });
-        }
-
-        let bind_calls = param_names.iter().map(|param| quote! { .bind(#param) });
-
-        // Clean SQL for runtime (remove SQLx cast syntax)
-        let cleaned_sql = clean_sqlx_cast_syntax_for_runtime(sql);
-
-        Ok(quote_spanned! { method.method_span() =>
-            // Compile-time validation - uses original SQL with cast syntax
-            sqlx_data::compile_time_only! {
-                let _ = sqlx::query_as!(#struct_type, #sql, #(#param_names),*);
-            }
-
-            // Runtime execution - uses cleaned SQL without cast syntax
-            sqlx::query_as::<_, #struct_type>(#cleaned_sql)
-                #(#bind_calls)*
-                #fetch_call
+            sqlx_data::compile_time_only! { #validate }
+            sqlx::query(#runtime_sql) #(#binds)* .try_map(#decode) #fetch
         })
     }
 }

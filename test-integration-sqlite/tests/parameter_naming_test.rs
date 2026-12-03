@@ -1,7 +1,9 @@
+use futures::{Stream, TryStreamExt};
 use sqlx_data::{Pool, dml};
+use sqlx_data::{Serial, SerialParams};
 
 // User model for tests
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct User {
     pub id: i64,
     pub name: String,
@@ -33,7 +35,7 @@ trait NamedParamRepo {
     async fn find_by_email_and_age(&self, age: u8, email: String)
     -> Result<Vec<User>, sqlx::Error>;
 
-    // Mixed with positional (should still work for existing code)
+    // Native positional query
     #[dml("SELECT id, name, email, age as 'age: u8' FROM users WHERE id = $1")]
     async fn find_by_id_positional(&self, id: i64) -> Result<Option<User>, sqlx::Error>;
 
@@ -46,6 +48,25 @@ trait NamedParamRepo {
         name: String,
         min_age: u8,
     ) -> Result<Vec<User>, sqlx::Error>;
+
+    #[dml(
+        "SELECT name FROM users WHERE (email = @term OR name = @term) AND age > @age",
+        unchecked
+    )]
+    async fn unchecked_names(&self, age: u8, term: String) -> sqlx_data::Result<Vec<String>>;
+
+    #[dml("SELECT name FROM users WHERE (email = @term OR name = @term) AND age > @age")]
+    fn stream_names(&self, age: u8, term: String) -> impl Stream<Item = sqlx_data::Result<String>>;
+
+    #[dml(
+        "SELECT id, name, email, age as 'age: u8' FROM users WHERE (email = @term OR name = @term) AND age > @age"
+    )]
+    async fn page_names(
+        &self,
+        age: u8,
+        term: String,
+        params: SerialParams,
+    ) -> sqlx_data::Result<Serial<User>>;
 }
 
 // Test implementation
@@ -114,5 +135,22 @@ mod tests {
             .unwrap();
         assert!(!users.is_empty());
         assert!(users.iter().any(|u| u.name == "Alice"));
+        assert_eq!(
+            repo.unchecked_names(20, "Alice".into()).await.unwrap(),
+            ["Alice"]
+        );
+        assert_eq!(
+            repo.stream_names(20, "Alice".into())
+                .try_collect::<Vec<_>>()
+                .await
+                .unwrap(),
+            ["Alice"]
+        );
+        let page = repo
+            .page_names(20, "Alice".into(), SerialParams::new(1, 5))
+            .await
+            .unwrap();
+        assert_eq!(page.total_items, 1);
+        assert_eq!(page.data[0].name, "Alice");
     }
 }

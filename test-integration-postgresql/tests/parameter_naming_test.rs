@@ -33,7 +33,7 @@ trait NamedParamRepo {
     async fn find_by_email_and_age(&self, age: i16, email: String)
     -> Result<Vec<User>, sqlx::Error>;
 
-    // Mixed with positional (should still work for existing code)
+    // Native positional query
     #[dml("SELECT id, name, email, age FROM users WHERE id = $1")]
     async fn find_by_id_positional(&self, id: i64) -> Result<Option<User>, sqlx::Error>;
 

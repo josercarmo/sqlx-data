@@ -1,7 +1,9 @@
+use futures::{Stream, TryStreamExt};
 use sqlx_data::{Pool, Result, dml};
+use sqlx_data::{Serial, SerialParams};
 
 // User model for tests
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct User {
     pub id: i64,
     pub name: String,
@@ -22,21 +24,40 @@ trait NamedParamRepo {
     )]
     async fn find_by_age_and_name(&self, min_age: u8, name_pattern: String) -> Result<Vec<User>>;
 
-    // Named parameters out of order (should work only in sqlite and postgres)
+    // Named parameters out of order
     #[dml(
         "SELECT id as 'id!', name, email, age as 'age: u8' FROM users WHERE email = @email AND age = @age"
     )]
     async fn find_by_email_and_age(&self, age: u8, email: String) -> Result<Vec<User>>;
 
-    // Mixed with positional (should still work for existing code)
+    // Native positional query
     #[dml("SELECT id, name, email, age as 'age: u8' FROM users WHERE id = ?")]
     async fn find_by_id_positional(&self, id: i64) -> Result<Option<User>>;
 
     // Repeated named parameter
     #[dml(
-        "SELECT id, name, email, age as 'age: u8' FROM users WHERE (name = @name OR email = @email) AND age > @min_age"
+        "SELECT id, name, email, age as 'age: u8' FROM users WHERE (name = @name OR email = @name) AND age > @min_age"
     )]
-    async fn find_by_name_or_email(&self, name: String,email: String, min_age: u8) -> Result<Vec<User>>;
+    async fn find_by_name_or_email(&self, name: String, min_age: u8) -> Result<Vec<User>>;
+
+    #[dml(
+        "SELECT name FROM users WHERE (email = @term OR name = @term) AND age > @age",
+        unchecked
+    )]
+    async fn unchecked_names(&self, age: u8, term: String) -> sqlx_data::Result<Vec<String>>;
+
+    #[dml("SELECT name FROM users WHERE (email = @term OR name = @term) AND age > @age")]
+    fn stream_names(&self, age: u8, term: String) -> impl Stream<Item = sqlx_data::Result<String>>;
+
+    #[dml(
+        "SELECT id, name, email, age as 'age: u8' FROM users WHERE (email = @term OR name = @term) AND age > @age"
+    )]
+    async fn page_names(
+        &self,
+        age: u8,
+        term: String,
+        params: SerialParams,
+    ) -> sqlx_data::Result<Serial<User>>;
 }
 
 pub struct TestNamedParamApp {
@@ -89,7 +110,8 @@ mod tests {
             .find_by_email_and_age(25, "bob@example.com".to_string())
             .await
             .unwrap();
-        assert!(users.is_empty()); // Mysql does not support named parameters out of order!!!
+        assert_eq!(users.len(), 1);
+        assert_eq!(users[0].name, "Bob");
 
         // Test positional parameters still work
         let user = repo.find_by_id_positional(1).await.unwrap();
@@ -98,10 +120,27 @@ mod tests {
 
         // Test repeated named parameter
         let users = repo
-            .find_by_name_or_email("Alice".to_string(), "Alice".to_string(), 20)
+            .find_by_name_or_email("Alice".to_string(), 20)
             .await
             .unwrap();
         assert!(!users.is_empty());
         assert!(users.iter().any(|u| u.name == "Alice"));
+        assert_eq!(
+            repo.unchecked_names(20, "Alice".into()).await.unwrap(),
+            ["Alice"]
+        );
+        assert_eq!(
+            repo.stream_names(20, "Alice".into())
+                .try_collect::<Vec<_>>()
+                .await
+                .unwrap(),
+            ["Alice"]
+        );
+        let page = repo
+            .page_names(20, "Alice".into(), SerialParams::new(1, 5))
+            .await
+            .unwrap();
+        assert_eq!(page.total_items, 1);
+        assert_eq!(page.data[0].name, "Alice");
     }
 }

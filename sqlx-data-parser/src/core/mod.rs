@@ -1,6 +1,7 @@
 //! Core SQL parsing functionality - always available, no database features required
 
 pub mod error;
+pub mod named_params;
 pub mod parser;
 pub mod parser_count;
 pub mod parser_insert;

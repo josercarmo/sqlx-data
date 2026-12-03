@@ -1,14 +1,11 @@
 use crate::alias_system::AliasManager;
 use crate::constants::pagination;
-use crate::constants::regex::NAMED_PARAM_REGEX;
 use crate::error::core_error;
 use crate::scope_system::ScopeManager;
 use crate::type_system::SqlSource;
 use sqlparser::ast::Statement;
-use sqlx_data_parser::PLACEHOLDER;
 use sqlx_data_parser::SqlStatementType;
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use syn::spanned::Spanned;
 use syn::{FnArg, Pat, PatType, TraitItemFn, Type};
@@ -208,8 +205,10 @@ impl ReturnTypeInfo {
 /// Parsed DML method information
 #[derive(Clone)]
 pub struct DmlMethod {
-    pub method: TraitItemFn,           // Complete method AST
-    pub sql_content: String,           // Final resolved SQL content
+    pub method: TraitItemFn, // Complete method AST
+    pub sql_content: String, // Final resolved SQL content
+    /// Signature indices in SQL occurrence order for MySQL anonymous markers.
+    pub named_bind_order: Option<Vec<usize>>,
     pub parameters: Vec<DmlParameter>, // All parameters (query + pool + Params)
     #[allow(dead_code)]
     pub statement: Option<Arc<Statement>>,
@@ -403,7 +402,14 @@ impl DmlParser {
         let sql_content = sql_source.resolve_content()?; // File → String (resolve once)
         let sql_content = Self::apply_aliases_if_needed(&sql_content, &alias_manager)?; // Aliases
         let sql_content = Self::apply_scopes_if_needed(sql_content, &scope_manager)?; // Scopes
-        let sql_content = Self::convert_named_to_positional_if_needed(sql_content, &parameters)?; // Named params
+        let query_params: Vec<_> = parameters
+            .iter()
+            .filter(|p| !p.is_pool && !p.is_dynamic_param)
+            .map(|p| p.name.as_str())
+            .collect();
+        let (sql_content, named_bind_order) =
+            sqlx_data_parser::named_params::resolve_named_parameters(&sql_content, &query_params)
+                .map_err(|err| syn::Error::new(method.span(), err))?;
 
         let statement = sqlx_data_parser::parse_sql(&sql_content).map_err(core_error)?;
         let kind = Self::detect_sql_type(statement.as_ref());
@@ -419,6 +425,7 @@ impl DmlParser {
             method,
             sql_content,
             parameters,
+            named_bind_order,
             has_explicit_instrument,
             trait_instrument: trait_instrument || trait_instrument_from_attrs,
             is_json_query: has_json,
@@ -811,88 +818,6 @@ impl DmlParser {
         } else {
             Ok(sql)
         }
-    }
-
-    /// Convert named parameters if needed (zero-cost with Cow)
-    fn convert_named_to_positional_if_needed<'a>(
-        sql: Cow<'a, str>,
-        parameters: &[DmlParameter],
-    ) -> syn::Result<String> {
-        Self::convert_named_to_positional_in_sql(&sql, parameters)
-    }
-
-    /// Convert named parameters (@name) to positional parameters ($1, $2, etc.)
-    fn convert_named_to_positional_in_sql(
-        sql: &str,
-        parameters: &[DmlParameter],
-    ) -> syn::Result<String> {
-        // Early return: check if SQL contains any named parameters (@)
-        if !sql.contains('@') {
-            return Ok(sql.to_string());
-        }
-
-        if !NAMED_PARAM_REGEX.is_match(sql).map_err(|e| {
-            syn::Error::new(
-                proc_macro2::Span::call_site(),
-                format!("Regex error checking for named parameters: {}", e),
-            )
-        })? {
-            return Ok(sql.to_string());
-        }
-        let param_map: HashMap<&str, usize> = parameters
-            .iter()
-            .filter(|p| !p.is_pool && !p.is_dynamic_param)
-            .enumerate()
-            .map(|(index, param)| (param.name.as_str(), index + 1))
-            .collect();
-
-        // Early return: if no valid parameters, just return original SQL
-        if param_map.is_empty() {
-            return Ok(sql.to_string());
-        }
-
-        let mut unknown_params = Vec::new();
-        let result = NAMED_PARAM_REGEX.replace_all(sql, |caps: &fancy_regex::Captures| {
-            let prefix = &caps[1]; // Captures the text before the parameter (e.g., spaces, parentheses, etc.)
-            let param_name = &caps[2]; // Captures the actual parameter name (without the @)
-
-            match param_map.get(param_name) {
-                // Case 1: Parameter exists and we're targeting MySQL (uses "?" placeholder)
-                Some(_) if PLACEHOLDER() == "?" => {
-                    format!("{prefix}{}", PLACEHOLDER())
-                }
-
-                // Case 2: Parameter exists and we're targeting Postgres or SQLite (uses numbered placeholders like $1, $2...)
-                Some(&index) => {
-                    format!("{prefix}{}{index}", PLACEHOLDER())
-                }
-
-                // Case 3: Parameter not found in the param_map
-                // We collect it to report unknown/missing parameters later
-                None => {
-                    if !unknown_params.contains(&param_name.to_string()) {
-                        unknown_params.push(param_name.to_string());
-                    }
-                    // Keep the original @param_name in the query so it doesn't break execution
-                    // and makes debugging easier
-                    format!("{prefix}@{param_name}")
-                }
-            }
-        });
-
-        if !unknown_params.is_empty() {
-            let available_params: Vec<&str> = param_map.keys().cloned().collect();
-            return Err(syn::Error::new(
-                proc_macro2::Span::call_site(),
-                format!(
-                    "Unknown named parameters in SQL: [{}]. Available parameters: [{}]",
-                    unknown_params.join(", "),
-                    available_params.join(", ")
-                ),
-            ));
-        }
-
-        Ok(result.into_owned())
     }
 
     /// Check if the return type contains Unit type ()
@@ -1526,6 +1451,7 @@ mod tests {
         DmlMethod {
             method: method_sig,
             sql_content: "SELECT test".to_string(),
+            named_bind_order: None,
             parameters: vec![],
             statement: None,
             kind: sqlx_data_parser::SqlStatementType::Select,
@@ -1574,175 +1500,5 @@ mod tests {
         assert!(is_tuple_1, "Should detect tuple");
         assert!(is_stream_1, "Should detect stream");
         assert!(ok_type_1, "Should have ok_type");
-    }
-
-    #[cfg(any(feature = "postgres", feature = "sqlite"))]
-    #[test]
-    fn test_convert_named_to_positional_in_sql() {
-        // Create test parameters
-        let parameters = vec![
-            DmlParameter {
-                name: "name".to_string(),
-                type_: syn::parse_quote! { String },
-                is_pool: false,
-                is_dynamic_param: false,
-            },
-            DmlParameter {
-                name: "age".to_string(),
-                type_: syn::parse_quote! { i32 },
-                is_pool: false,
-                is_dynamic_param: false,
-            },
-            DmlParameter {
-                name: "pool".to_string(),
-                type_: syn::parse_quote! { &Pool<Sqlite> },
-                is_pool: true,
-                is_dynamic_param: false,
-            },
-        ];
-
-        // Test basic named parameter conversion
-        let sql = "SELECT * FROM users WHERE name = @name AND age = @age";
-        let result = DmlParser::convert_named_to_positional_in_sql(sql, &parameters).unwrap();
-
-        // Should convert to numbered placeholders (for PostgreSQL/SQLite)
-        let expected = "SELECT * FROM users WHERE name = $1 AND age = $2";
-        assert_eq!(
-            result, expected,
-            "Should convert named params to numbered placeholders"
-        );
-
-        // Test SQL without named parameters
-        let sql_no_params = "SELECT * FROM users";
-        let result_no_params =
-            DmlParser::convert_named_to_positional_in_sql(sql_no_params, &parameters).unwrap();
-        assert_eq!(
-            result_no_params, sql_no_params,
-            "Should not modify SQL without named params"
-        );
-
-        // Test SQL with complex formatting
-        let sql_complex = "INSERT INTO users (name, age) VALUES (@name, @age)";
-        let result_complex =
-            DmlParser::convert_named_to_positional_in_sql(sql_complex, &parameters).unwrap();
-        let expected_complex = "INSERT INTO users (name, age) VALUES ($1, $2)";
-        assert_eq!(
-            result_complex, expected_complex,
-            "Should handle complex SQL formatting"
-        );
-
-        // Test duplicate parameter references
-        let sql_duplicate = "UPDATE users SET name = @name WHERE old_name = @name";
-        let result_duplicate =
-            DmlParser::convert_named_to_positional_in_sql(sql_duplicate, &parameters).unwrap();
-        let expected_duplicate = "UPDATE users SET name = $1 WHERE old_name = $1";
-        assert_eq!(
-            result_duplicate, expected_duplicate,
-            "Should handle duplicate parameter references"
-        );
-
-        // Test unknown parameter error
-        let sql_unknown = "SELECT * FROM users WHERE unknown = @unknown";
-        let result_unknown =
-            DmlParser::convert_named_to_positional_in_sql(sql_unknown, &parameters);
-        assert!(
-            result_unknown.is_err(),
-            "Should error on unknown parameters"
-        );
-
-        let error_msg = result_unknown.unwrap_err().to_string();
-        assert!(
-            error_msg.contains("Unknown named parameters"),
-            "Error should mention unknown parameters"
-        );
-        assert!(
-            error_msg.contains("unknown"),
-            "Error should mention the specific unknown parameter"
-        );
-    }
-
-    #[cfg(feature = "mysql")]
-    #[test]
-    fn test_convert_named_to_positional_in_sql_for_mysql() {
-        // Create test parameters
-        let parameters = vec![
-            DmlParameter {
-                name: "name".to_string(),
-                type_: syn::parse_quote! { String },
-                is_pool: false,
-                is_dynamic_param: false,
-            },
-            DmlParameter {
-                name: "age".to_string(),
-                type_: syn::parse_quote! { i32 },
-                is_pool: false,
-                is_dynamic_param: false,
-            },
-            DmlParameter {
-                name: "pool".to_string(),
-                type_: syn::parse_quote! { &Pool<MySql> },
-                is_pool: true,
-                is_dynamic_param: false,
-            },
-        ];
-
-        // Test basic named parameter conversion
-        let sql = "SELECT * FROM users WHERE name = @name AND age = @age";
-        let result = DmlParser::convert_named_to_positional_in_sql(sql, &parameters).unwrap();
-
-        // MySQL uses ? as positional placeholder
-        let expected = "SELECT * FROM users WHERE name = ? AND age = ?";
-        assert_eq!(
-            result, expected,
-            "Should convert named params to ? placeholders for MySQL"
-        );
-
-        // Test SQL without named parameters
-        let sql_no_params = "SELECT * FROM users";
-        let result_no_params =
-            DmlParser::convert_named_to_positional_in_sql(sql_no_params, &parameters).unwrap();
-        assert_eq!(
-            result_no_params, sql_no_params,
-            "Should not modify SQL without named params"
-        );
-
-        // Test SQL with complex formatting
-        let sql_complex = "INSERT INTO users (name, age) VALUES (@name, @age)";
-        let result_complex =
-            DmlParser::convert_named_to_positional_in_sql(sql_complex, &parameters).unwrap();
-        let expected_complex = "INSERT INTO users (name, age) VALUES (?, ?)";
-        assert_eq!(
-            result_complex, expected_complex,
-            "Should handle complex SQL formatting with ? placeholders"
-        );
-
-        // Test duplicate parameter references
-        let sql_duplicate = "UPDATE users SET name = @name WHERE old_name = @name";
-        let result_duplicate =
-            DmlParser::convert_named_to_positional_in_sql(sql_duplicate, &parameters).unwrap();
-        let expected_duplicate = "UPDATE users SET name = ? WHERE old_name = ?";
-        assert_eq!(
-            result_duplicate, expected_duplicate,
-            "Should reuse the same ? for duplicate parameter references"
-        );
-
-        // Test unknown parameter error
-        let sql_unknown = "SELECT * FROM users WHERE unknown = @unknown";
-        let result_unknown =
-            DmlParser::convert_named_to_positional_in_sql(sql_unknown, &parameters);
-        assert!(
-            result_unknown.is_err(),
-            "Should error on unknown parameters"
-        );
-
-        let error_msg = result_unknown.unwrap_err().to_string();
-        assert!(
-            error_msg.contains("Unknown named parameters"),
-            "Error should mention unknown parameters"
-        );
-        assert!(
-            error_msg.contains("unknown"),
-            "Error should mention the specific unknown parameter"
-        );
     }
 }

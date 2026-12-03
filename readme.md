@@ -401,7 +401,7 @@ trait UserRepo {
 ```
 
 ### Parameter Reuse
-Same parameter can be used multiple times in a single query(only for postgres and sqlite):
+PostgreSQL, SQLite and MySQL support repeated named parameters.
 ```rust
 #[repo]
 trait UserRepo {
@@ -411,16 +411,9 @@ trait UserRepo {
 }
 ```
 
-### Mixed with Positional
-Named parameters work alongside traditional positional parameters:
-```rust
-#[repo]
-trait UserRepo {
-    // Mix named and positional
-    #[dml("SELECT * FROM users WHERE name = @name AND id > $1")]
-    async fn find_recent_by_name(&self, min_id: i64, name: String) -> Result<Vec<User>>;
-}
-```
+### Positional parameters
+
+Each query uses one parameter style. Use `@name` throughout a named query, or use the database's native positional markers throughout a positional query. The macro rejects queries that mix the two styles. Text inside quoted literals and ordinary comments is preserved.
 
 ### Complex Queries
 Named parameters shine in complex queries with many conditions:

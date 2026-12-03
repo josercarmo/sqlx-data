@@ -239,6 +239,7 @@ mod tests {
         crate::dml::DmlMethod {
             method: trait_method,
             sql_content: sql.to_string(),
+            named_bind_order: None,
             parameters,
             statement: sqlx_data_parser::parse_sql(sql).unwrap(),
             kind: sqlx_data_parser::SqlStatementType::Select,
