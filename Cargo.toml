@@ -6,17 +6,11 @@ members = [
     "sqlx-data-params",
     "sqlx-data-parser",
     "sqlx-data-integration",
-    # Integration tests - not published to crates.io
-    # "test-integration-sqlite",
-    # "test-integration-mysql",
-    # "test-integration-postgresql",
+    "test-integration-sqlite",
+    "test-integration-mysql",
+    "test-integration-postgresql",
 ]
 default-members = ["sqlx-data"]
-
-# Exclude test packages from crates.io publishing
-exclude = [
-    "test-integration-*"
-]
 
 [workspace.package]
 version = "0.1.5"

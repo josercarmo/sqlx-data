@@ -1,0 +1,41 @@
+name: Tests
+on: [push, pull_request]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: sqlite
+            package: test-integration-sqlite
+            url: sqlite:///tmp/sqlx-data.db
+          - backend: mysql
+            package: test-integration-mysql
+            url: mysql://root:test_password@127.0.0.1:3306/test_db
+          - backend: postgres
+            package: test-integration-postgresql
+            url: postgres://test:test@127.0.0.1:5432/test_db
+    env:
+      DATABASE_URL: ${{ matrix.url }}
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare test database
+        env:
+          BACKEND: ${{ matrix.backend }}
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          if [[ "$BACKEND" != sqlite ]]; then
+            docker compose up -d --wait "$BACKEND-test"
+          fi
+          for migration in "$PACKAGE"/tests/migrations/*.sql; do
+            case "$BACKEND" in
+              sqlite) sqlite3 /tmp/sqlx-data.db < "$migration" ;;
+              mysql) docker compose exec -T mysql-test mysql -uroot -ptest_password test_db < "$migration" ;;
+              postgres) docker compose exec -T postgres-test psql -v ON_ERROR_STOP=1 -U test -d test_db < "$migration" ;;
+            esac
+          done
+      - name: Test library and backend
+        run: cargo test -p sqlx-data -p sqlx-data-params -p sqlx-data-macros -p sqlx-data-parser -p sqlx-data-integration -p "${{ matrix.package }}" --features "sqlx-data/${{ matrix.backend }},sqlx-data/json"

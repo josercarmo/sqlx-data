@@ -1,4 +1,5 @@
 [package]
+publish = false
 name = "test-integration-mysql"
 version.workspace = true
 edition.workspace = true
