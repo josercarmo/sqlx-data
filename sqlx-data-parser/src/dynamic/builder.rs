@@ -461,6 +461,12 @@ where
         Ok(bin(operator, id(&sort.field), value))
     } else {
         // Recursive: field OP value OR (field = value AND rest)
+        // Positional placeholders must be bound in SQL order, before the remaining fields.
+        #[cfg(feature = "mysql")]
+        let eq_value = bind(cursor_value)?;
+        #[cfg(not(feature = "mysql"))]
+        let eq_value = value.clone();
+
         let rest_condition = build_cursor_condition_recursive(
             sorts,
             cursor_params,
@@ -475,12 +481,6 @@ where
         } else {
             Expr::Nested(Box::new(rest_condition))
         };
-
-        // For MySQL, we need to bind the same value twice since it doesn't support parameter reuse
-        #[cfg(feature = "mysql")]
-        let eq_value = bind(cursor_value)?; // Bind the same value again for MySQL
-        #[cfg(not(feature = "mysql"))]
-        let eq_value = value.clone(); // Reuse the same placeholder for PostgreSQL/SQLite
 
         Ok(or(
             bin(operator, id(&sort.field), value),
@@ -1843,9 +1843,19 @@ mod tests {
         // Search fields should be connected with OR
         assert!(result_sql.contains(" OR "));
 
-        // MySQL needs a separate positional argument for the repeated cursor value.
-        let expected_binds = if cfg!(feature = "mysql") { 7 } else { 6 };
-        assert_eq!(built.bind_values.len(), expected_binds);
+        let anchor: FilterValue = "2024-01-01T00:00:00Z".into();
+        let mut expected_binds = vec![
+            "verified".into(),
+            FilterValue::Int(5),
+            "%senior%".into(),
+            "%senior%".into(),
+            anchor.clone(),
+        ];
+        if cfg!(feature = "mysql") {
+            expected_binds.push(anchor);
+        }
+        expected_binds.push(FilterValue::Int(100));
+        assert_eq!(built.bind_values, expected_binds);
 
         println!("Total arguments bound: {}", built.bind_values.len());
         println!("AND count: {}", and_count);
