@@ -690,34 +690,37 @@ mod tests {
     use super::*;
     use sqlx_data_params::{FilterValue, ParamsBuilder};
 
+    fn dialect_sql(numbered: &'static str, mysql: &'static str) -> &'static str {
+        if cfg!(feature = "mysql") {
+            mysql
+        } else {
+            numbered
+        }
+    }
+
     #[tokio::test]
     async fn test_initial_params_order() {
-        // Test with initial parameters from function signature
-        let initial_binds = vec![
-            FilterValue::String("john".into()), // $1
-            FilterValue::Int(25),               // $2
-        ];
-
-        let params = sqlx_data_params::ParamsBuilder::new()
+        let initial_binds = vec![FilterValue::String("john".into()), FilterValue::Int(25)];
+        let params = ParamsBuilder::new()
             .filter()
-            .eq("active", sqlx_data_params::FilterValue::Bool(true)) // Should be $3
+            .eq("active", true)
             .done()
             .build();
-
-        let built = build_dynamic_sql(
+        let base_sql = dialect_sql(
             "SELECT * FROM users WHERE name = $1 AND age = $2",
-            &params,
-            initial_binds,
-        )
-        .unwrap();
-        let sql = built.sql.as_ref();
-        // Check SQL
-        assert!(sql.contains("$1")); // Original param
-        assert!(sql.contains("$2")); // Original param
-        assert!(sql.contains("$3")); // New filter param
-
-        // Check that we have the right number of arguments
-        assert_eq!(built.bind_values.len(), 3);
+            "SELECT * FROM users WHERE name = ? AND age = ?",
+        );
+        let built = build_dynamic_sql(base_sql, &params, initial_binds).unwrap();
+        let last_param = dialect_sql("$3", "?");
+        assert_eq!(*built.sql, format!("{base_sql} AND active = {last_param}"));
+        assert_eq!(
+            built.bind_values,
+            [
+                FilterValue::String("john".into()),
+                FilterValue::Int(25),
+                FilterValue::Bool(true)
+            ]
+        );
     }
 
     #[tokio::test]
@@ -749,7 +752,13 @@ mod tests {
         assert_eq!(built.bind_values.len(), 1);
 
         // Verify the exact SQL structure
-        assert_eq!(result_sql, "SELECT * FROM users WHERE age > $1");
+        assert_eq!(
+            result_sql,
+            dialect_sql(
+                "SELECT * FROM users WHERE age > $1",
+                "SELECT * FROM users WHERE age > ?",
+            )
+        );
     }
 
     #[test]
@@ -789,7 +798,10 @@ mod tests {
         // Verify the exact SQL structure with AND concatenation
         assert_eq!(
             result_sql,
-            "SELECT * FROM users WHERE active = true AND age > $1"
+            dialect_sql(
+                "SELECT * FROM users WHERE active = true AND age > $1",
+                "SELECT * FROM users WHERE active = true AND age > ?",
+            )
         );
     }
 
@@ -816,7 +828,10 @@ mod tests {
         // Verify the exact SQL structure with multiple filters (includes ESCAPE clause for LIKE)
         assert_eq!(
             result_sql,
-            "SELECT * FROM users WHERE age > $1 AND name LIKE $2 ESCAPE '\\'"
+            dialect_sql(
+                "SELECT * FROM users WHERE age > $1 AND name LIKE $2 ESCAPE '\\'",
+                "SELECT * FROM users WHERE age > ? AND name LIKE ?",
+            )
         );
     }
 
@@ -1013,7 +1028,7 @@ mod tests {
         assert_eq!(built.bind_values.len(), 4); // 4 IDs
 
         // Verify SQL has correct placeholders
-        assert!(result_sql.contains("($1, $2, $3, $4)"));
+        assert!(result_sql.contains(dialect_sql("($1, $2, $3, $4)", "(?, ?, ?, ?)")));
     }
 
     #[tokio::test]
@@ -1519,8 +1534,8 @@ mod tests {
         println!("Safe LIKE:   {}", safe_sql);
         println!("Unsafe LIKE: {}", unsafe_sql);
 
-        // Safe LIKE should have ESCAPE clause
-        assert!(safe_sql.contains("ESCAPE"));
+        // MySQL uses its default backslash escape.
+        assert_eq!(safe_sql.contains("ESCAPE"), !cfg!(feature = "mysql"));
         // Unsafe LIKE should NOT have ESCAPE clause
         assert!(!unsafe_sql.contains("ESCAPE"));
 
@@ -1558,8 +1573,7 @@ mod tests {
         assert!(result_sql.contains("age NOT IN"));
         assert!(result_sql.contains("score NOT BETWEEN"));
 
-        // Safe LIKE should still have ESCAPE even when negated
-        assert!(result_sql.contains("ESCAPE"));
+        assert_eq!(result_sql.contains("ESCAPE"), !cfg!(feature = "mysql"));
     }
 
     #[tokio::test]
@@ -1809,7 +1823,10 @@ mod tests {
         assert!(result_sql.contains("WHERE"));
         assert!(result_sql.contains("department = 'engineering'")); // Original WHERE
         assert!(result_sql.contains("active = true")); // Original WHERE
-        assert!(result_sql.contains("(created_at < $5 OR (created_at = $5 AND id < $6))")); // OR-based cursor condition
+        assert!(result_sql.contains(dialect_sql(
+            "(created_at < $5 OR (created_at = $5 AND id < $6))",
+            "(created_at < ? OR (created_at = ? AND id < ?))",
+        )));
         assert!(result_sql.contains("status =")); // New filter
         assert!(result_sql.contains("login_count >=")); // New filter
         assert!(result_sql.contains("(LOWER(title) LIKE")); // Search properly grouped
@@ -1826,9 +1843,9 @@ mod tests {
         // Search fields should be connected with OR
         assert!(result_sql.contains(" OR "));
 
-        // Should have: 2 cursor (OR-based, reusing one bind) + 2 filters + 2 search = 6 args
-        // Note: LIMIT is embedded as literal, not as bind placeholder
-        assert_eq!(built.bind_values.len(), 6);
+        // MySQL needs a separate positional argument for the repeated cursor value.
+        let expected_binds = if cfg!(feature = "mysql") { 7 } else { 6 };
+        assert_eq!(built.bind_values.len(), expected_binds);
 
         println!("Total arguments bound: {}", built.bind_values.len());
         println!("AND count: {}", and_count);
