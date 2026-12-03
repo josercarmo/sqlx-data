@@ -222,7 +222,6 @@ sqlx-data/
 ├── test-integration-sqlite/   # SQLite integration tests (no features)
 ├── test-integration-mysql/    # MySQL integration tests (no features)
 ├── test-integration-postgresql/ # PostgreSQL integration tests (no features)
-├── book/                      # Documentation (mdbook)
 ├── docker-compose.yml         # Database containers
 └── .env                       # Database configuration
 ```
@@ -234,7 +233,7 @@ sqlx-data/
 1. **Start with core implementation** in `sqlx-data/` (with features)
 2. **Add macro support** in `sqlx-data-macros/` (with features)
 3. **Write integration tests** in appropriate `test-integration-*/` package (no features)
-4. **Update documentation** in `book/src/`
+4. **Update documentation** in `readme.md`
 
 ### Database-Specific Features
 
@@ -242,7 +241,7 @@ When adding database-specific functionality:
 
 1. **Implement in core** with feature flags
 2. **Add integration tests** in the specific test package
-3. **Document differences** in the book
+3. **Document differences** in the README
 
 ### Testing Strategy
 
@@ -291,9 +290,6 @@ cargo test --package test-integration-sqlite
 
 # Format code
 cargo fmt
-
-# Verify documentation builds
-cd book && mdbook build
 ```
 
 ### Example: Complete SQLite Development Cycle
@@ -342,7 +338,7 @@ cargo check --features "mysql,json"
 
 - **Issues**: Create a GitHub issue for bugs or feature requests
 - **Discussions**: Use GitHub Discussions for questions
-- **Documentation**: Check the book at `book/src/`
+- **Documentation**: See [the README](readme.md)
 
 ## License
 

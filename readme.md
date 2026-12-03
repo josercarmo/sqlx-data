@@ -856,7 +856,6 @@ trait UserRepo {
 - [`hello-world`](examples/hello-world) — A minimal setup to get started.
 - [`axum-crud-api`](examples/axum-crud-api) — A full-featured REST API using Axum, showcasing pagination, filtering, and best practices.
 
-**📖 Documentation Book** - [Comprehensive guide](book/src) (under construction)
 
 ---
 

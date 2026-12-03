@@ -42,6 +42,3 @@ test_data/*.db
 
 # Claude Code
 .claude/
-
-# mdBook generated files
-book/book/
