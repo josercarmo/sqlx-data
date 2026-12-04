@@ -22,6 +22,18 @@
 pub use sqlx_data_macros::{dml, repo, repo as repository, generate_versions};
 
 pub mod macros {
+    #[cfg(feature = "postgres")]
+    #[doc(hidden)]
+    pub fn stream_from_result<T, S>(
+        stream: crate::Result<S>,
+    ) -> impl futures_util::Stream<Item = crate::Result<T>>
+    where
+        S: futures_util::Stream<Item = crate::Result<T>>,
+    {
+        use futures_util::TryFutureExt;
+        std::future::ready(stream).try_flatten_stream()
+    }
+
     /// Adapts SQLx's inferred numeric scalar to an optional repository result.
     #[doc(hidden)]
     pub trait OptionalScalar {

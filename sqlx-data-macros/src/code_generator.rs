@@ -154,7 +154,8 @@ impl CodeGenerator {
         let query_method_name = format_ident!("{}_query", method.name());
         let return_type = &method.return_type();
         let params = MethodSignatureGenerator::generate_method_params(method);
-        let all_param_names = MethodSignatureGenerator::generate_all_param_names(method);
+        let (all_param_names, fallible) =
+            MethodSignatureGenerator::generate_all_param_names(method);
         let async_keyword = MethodSignatureGenerator::generate_async_keyword(method);
 
         let (impl_generics, _ty_generics, where_clause) = method.generics().split_for_impl();
@@ -165,7 +166,12 @@ impl CodeGenerator {
 
         // For Stream methods, don't add .await since they return Stream directly
         let call_expr = if method.is_stream_type() {
-            quote! { self.#query_method_name(#(#all_param_names),*) }
+            let stream = quote! { self.#query_method_name(#(#all_param_names),*) };
+            if fallible {
+                quote! { sqlx_data::macros::stream_from_result((|| Ok(#stream))()) }
+            } else {
+                stream
+            }
         } else {
             quote! { self.#query_method_name(#(#all_param_names),*).await }
         };
@@ -281,23 +287,28 @@ impl MethodSignatureGenerator {
     }
 
     /// Helper function to generate all parameter names for calling (query + pool)
-    pub fn generate_all_param_names(method: &DmlMethod) -> Vec<TokenStream> {
-        let needs_decoration = method.is_data_modification();
-
-        method
+    fn generate_all_param_names(method: &DmlMethod) -> (Vec<TokenStream>, bool) {
+        let mut fallible = false;
+        let args = method
             .parameters
             .iter()
             .map(|p| {
-                let param_name = format_ident!("{}", p.name);
-                let should_transform = needs_decoration && !p.is_pool && !p.is_dynamic_param;
-                FetchCallGenerator::transform_param_call(
-                    &param_name,
-                    &p.type_,
-                    should_transform,
-                    method,
-                )
+                let name = format_ident!("{}", p.name);
+                let decorate = method.is_data_modification() && !p.is_pool && !p.is_dynamic_param;
+                let Some((arg, can_fail)) =
+                    FetchCallGenerator::transform_param_call(&name, &p.type_, decorate, method)
+                else {
+                    return quote! { #name };
+                };
+                if can_fail {
+                    fallible = true;
+                    quote! { #arg.map_err(|err| sqlx_data::Error::Encode(err.into()))? }
+                } else {
+                    arg
+                }
             })
-            .collect()
+            .collect();
+        (args, fallible)
     }
 
     /// Helper function to generate async keyword
@@ -993,126 +1004,50 @@ impl FetchCallGenerator {
         param_type: &syn::Type,
         needs_decoration: bool,
         method: &DmlMethod,
-    ) -> TokenStream {
-        // Handle Option<T> - only transform if inner type actually needs transformation
-        if let Some(inner_type) = TypeCastingAnalyzer::extract_option_type(param_type) {
-            // Check if the inner type needs any transformation
-            let inner_needs_transformation =
-                Self::needs_transformation(&inner_type, needs_decoration, method);
-
-            if inner_needs_transformation {
-                // For Option<impl Into<T>>, handle specially
-                if let Some(into_inner) = TypeAnalyzer::extract_impl_into_type(&inner_type) {
-                    let inner_call = Self::apply_wrapper_to_call(
-                        &quote! { inner.into() },
-                        &into_inner,
-                        needs_decoration,
-                        method,
-                    );
-                    return quote! { #param_name.map(|inner| #inner_call) };
-                } else if !method.is_json_query
-                    && TypeAnalyzer::get_vec_inner_type(&inner_type).is_some()
-                    && !TypeAnalyzer::is_vec_u8_type(&inner_type)
-                {
-                    // Option<Vec<T>> -> option.as_deref() to get Option<&[T]>
-                    return quote! { #param_name.as_deref() };
-                } else {
-                    // Regular Option<T> that needs decoration
-                    let inner_call = Self::apply_wrapper_to_call(
-                        &quote! { inner },
-                        &inner_type,
-                        needs_decoration,
-                        method,
-                    );
-                    return quote! { #param_name.map(|inner| #inner_call) };
-                }
-            } else {
-                // Option<scalar> - no transformation needed
-                return quote! { #param_name };
+    ) -> Option<(TokenStream, bool)> {
+        if let Some(inner) = TypeCastingAnalyzer::extract_option_type(param_type) {
+            if !method.is_json_query
+                && TypeAnalyzer::get_vec_inner_type(&inner).is_some()
+                && !TypeAnalyzer::is_vec_u8_type(&inner)
+                && !TypeAnalyzer::is_tuple_iterable_type(&inner, method.generics())
+            {
+                return Some((quote! { #param_name.as_deref() }, false));
             }
+            let name = format_ident!("inner");
+            let (value, fallible) =
+                Self::transform_param_call(&name, &inner, needs_decoration, method)?;
+            if fallible {
+                return Some((quote! { #param_name.map(|#name| #value).transpose() }, true));
+            }
+            return Some((quote! { #param_name.map(|#name| #value) }, false));
         }
 
-        // Handle impl Into<T> - call .into() and transform the result
-        if let Some(inner_type) = TypeAnalyzer::extract_impl_into_type(param_type) {
-            let base_call = quote! { #param_name.into() };
-            return Self::apply_wrapper_to_call(&base_call, &inner_type, needs_decoration, method);
-        }
-
-        // Handle Vec<T> - pass as reference for PostgreSQL arrays (except Vec<u8>, json queries, and Vec<Tuple>)
-        if !method.is_json_query
-            && TypeAnalyzer::get_vec_inner_type(param_type).is_some()
-            && !TypeAnalyzer::is_vec_u8_type(param_type)
-            && !TypeAnalyzer::is_tuple_iterable_type(param_type, method.generics())
+        let into = TypeAnalyzer::extract_impl_into_type(param_type);
+        let ty = into.as_ref().unwrap_or(param_type);
+        let value = if into.is_some() {
+            quote! { ::core::convert::Into::<#ty>::into(#param_name) }
+        } else {
+            quote! { #param_name }
+        };
+        if into.is_none()
+            && !method.is_json_query
+            && TypeAnalyzer::get_vec_inner_type(ty).is_some()
+            && !TypeAnalyzer::is_vec_u8_type(ty)
+            && !TypeAnalyzer::is_tuple_iterable_type(ty, method.generics())
         {
-            return quote! { &#param_name };
+            return Some((quote! { &#param_name }, false));
         }
-
-        // Base case - apply decoration to direct value
-        Self::apply_wrapper_to_call(
-            &quote! { #param_name },
-            param_type,
-            needs_decoration,
-            method,
-        )
-    }
-
-    /// Check if a type needs any transformation (decoration or Into conversion)
-    fn needs_transformation(
-        param_type: &syn::Type,
-        needs_decoration: bool,
-        method: &DmlMethod,
-    ) -> bool {
-        // impl Into<T> always needs transformation (call .into())
-        if TypeAnalyzer::extract_impl_into_type(param_type).is_some() {
-            return true;
-        }
-
-        // Vec<T> needs transformation to &[T] (except Vec<u8>, json queries, and Vec<Tuple>)
-        if !method.is_json_query
-            && TypeAnalyzer::get_vec_inner_type(param_type).is_some()
-            && !TypeAnalyzer::is_vec_u8_type(param_type)
-            && !TypeAnalyzer::is_tuple_iterable_type(param_type, method.generics())
-        {
-            return true;
-        }
-
-        // Check if wrapper is needed
         if needs_decoration {
-            let wrapper = Self::get_base_wrapper(param_type, method);
-            return wrapper != ParamWrapper::None;
-        }
-
-        false
-    }
-
-    /// Apply wrapper to a call expression
-    fn apply_wrapper_to_call(
-        call_expr: &TokenStream,
-        param_type: &syn::Type,
-        needs_decoration: bool,
-        method: &DmlMethod,
-    ) -> TokenStream {
-        if !needs_decoration {
-            return call_expr.clone();
-        }
-
-        let wrapper = Self::get_base_wrapper(param_type, method);
-        match wrapper {
-            ParamWrapper::Json => {
-                // PostgreSQL JSONB requires serde_json::Value
-                #[cfg(feature = "postgres")]
-                {
-                    quote! { serde_json::to_value(&#call_expr).expect("JSON serialization failed") }
+            match Self::get_base_wrapper(ty, method) {
+                ParamWrapper::Json if cfg!(feature = "postgres") => {
+                    return Some((quote! { serde_json::to_value(&#value) }, true));
                 }
-                // MySQL and others work with Json<T>
-                #[cfg(not(feature = "postgres"))]
-                {
-                    quote! { sqlx::types::Json(#call_expr) }
-                }
+                ParamWrapper::Json => return Some((quote! { sqlx::types::Json(#value) }, false)),
+                ParamWrapper::BytesToVec => return Some((quote! { #value.to_vec() }, false)),
+                ParamWrapper::None => {}
             }
-            ParamWrapper::BytesToVec => quote! { #call_expr.to_vec() },
-            ParamWrapper::None => call_expr.clone(),
         }
+        into.map(|_| (value, false))
     }
 
     /// Check if type is already decorated (Json<T>, Vec<u8>, etc.)

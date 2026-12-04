@@ -12,6 +12,7 @@ categories = ["database", "development-tools::procedural-macro-helpers"]
 readme = "README.md"
 
 [dependencies]
+futures-util = { version = "0.3", default-features = false, optional = true }
 sqlx-data-params = { workspace = true }
 sqlx-data-macros = { workspace = true }
 sqlx-data-parser = { workspace = true }
@@ -27,7 +28,7 @@ tracing-subscriber = { workspace = true, features = ["fmt", "env-filter"] }
 [features]
 default = []
 sqlite = [ "sqlx-data-parser/sqlite", "sqlx-data-macros/sqlite", "sqlx-data-params/sqlite"]
-postgres = [ "sqlx-data-parser/postgres", "sqlx-data-macros/postgres", "sqlx-data-params/postgres"]
+postgres = [ "dep:futures-util", "sqlx-data-parser/postgres", "sqlx-data-macros/postgres", "sqlx-data-params/postgres"]
 mysql = ["sqlx-data-parser/mysql", "sqlx-data-macros/mysql", "sqlx-data-params/mysql"]
 tracing = [ "sqlx-data-macros/tracing"]
 chrono = [ "sqlx-data-macros/chrono", "sqlx-data-params/chrono"]
