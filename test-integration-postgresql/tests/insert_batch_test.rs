@@ -1,5 +1,5 @@
 use sqlx::prelude::FromRow;
-use sqlx_data::{Pool, QueryResult, Result,  dml, repo};
+use sqlx_data::{FilterValue, Pool, QueryResult, Result, dml, repo};
 
 // Use same structure as integration_tests
 #[derive(Clone, PartialEq, Eq, Debug, sqlx::Type)]
@@ -50,6 +50,9 @@ trait BatchInsertRepo {
     #[dml("INSERT INTO users (id, name, email, age, birth_year) VALUES {{values}}")]
     async fn insert_users_with_id(&self, rows: Vec<(i64, String, String, i16, Option<i16>)>) -> Result<QueryResult>;
 
+    #[dml("INSERT INTO users (name, email, age) VALUES ($1, $2, $3)", unchecked)]
+    async fn insert_with_dynamic_name(&self, rows: Vec<(FilterValue, String, i16)>) -> Result<QueryResult>;
+
     // Single insert for comparison
     #[dml("INSERT INTO users (name, email, age, birth_year) VALUES ($1, $2, $3, $4)")]
     async fn insert_single_user(&self, name: String, email: String, age: i16, birth_year: Option<i16>) -> Result<QueryResult>;
@@ -85,6 +88,21 @@ impl BatchInsertRepo for BatchApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[sqlx::test(migrations = "tests/migrations")]
+    async fn invalid_second_row_returns_encode_error_before_writing(pool: Pool) -> Result<()> {
+        let app = BatchApp { pool };
+        let valid = (FilterValue::String("Ada".into()), "ada@example.com".into(), 42);
+        let invalid = (FilterValue::Array(vec![]), "bob@example.com".into(), 36);
+        let result = app
+            .insert_with_dynamic_name(vec![valid.clone(), invalid])
+            .await;
+        assert!(matches!(result, Err(sqlx::Error::Encode(_))));
+        assert_eq!(app.count_users().await?, Some(0));
+        let inserted = app.insert_with_dynamic_name(vec![valid]).await?;
+        assert_eq!(inserted.rows_affected(), 1);
+        Ok(())
+    }
 
     #[sqlx::test(
         migrations = "tests/migrations",
