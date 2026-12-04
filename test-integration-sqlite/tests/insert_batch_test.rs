@@ -1,5 +1,5 @@
 use sqlx::prelude::FromRow;
-use sqlx_data::{Pool, QueryResult, Result, Transaction, dml, repo};
+use sqlx_data::{FilterValue, Pool, QueryResult, Result, Transaction, dml, repo};
 
 // Use same structure as integration_tests
 #[derive(Clone, PartialEq, Eq, Debug, sqlx::Type)]
@@ -68,6 +68,9 @@ trait BatchInsertRepo {
 
     #[dml("INSERT INTO users (name, email, age, birth_year) VALUES (?2, ?2, ?1, ?1) RETURNING id")]
     async fn insert_with_numbered_binds(&self, rows: Vec<(i64, String)>) -> Result<Vec<i64>>;
+
+    #[dml("INSERT INTO users (name, email, age) VALUES (?, ?, ?)")]
+    async fn insert_with_filter_values(&self, rows: Vec<(String, String, FilterValue)>) -> Result<QueryResult>;
 
     // Batch insert minimal fields
     #[dml("INSERT INTO users (name, email, age) VALUES (?, ?, ?) RETURNING id")]
@@ -147,6 +150,27 @@ impl BatchInsertRepo for TestBatchInsertApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[sqlx::test(migrations = "tests/migrations")]
+    async fn invalid_second_row_returns_encode_error_before_writing(pool: Pool) -> Result<()> {
+        let repo = TestBatchInsertApp { pool };
+        let rows = vec![
+            (
+                "Ada".into(),
+                "ada@example.com".into(),
+                FilterValue::UInt(42),
+            ),
+            (
+                "Bob".into(),
+                "bob@example.com".into(),
+                FilterValue::UInt(u64::MAX),
+            ),
+        ];
+        let result = repo.insert_with_filter_values(rows).await;
+        assert!(matches!(result, Err(sqlx::Error::Encode(_))));
+        assert_eq!(repo.count_users().await?, 0);
+        Ok(())
+    }
 
     #[sqlx::test(migrations = "tests/migrations")]
     async fn numbered_binds_follow_the_sql(pool: Pool) -> Result<()> {

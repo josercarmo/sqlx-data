@@ -368,7 +368,7 @@ impl SqlxCallGenerator {
     }
 }
 
-/// Generates multi-row insert calls using build_dynamic_sql
+/// Generates a single INSERT statement with fallible binds for all rows.
 pub struct MultiRowInsertGenerator;
 
 impl MultiRowInsertGenerator {
@@ -389,12 +389,12 @@ impl MultiRowInsertGenerator {
         } else {
             Self::generate_validation(context, tuple_param)?
         };
-        let query_builder_code = Self::generate_query_builder(context, tuple_param)?;
+        let batch_query = Self::generate_batch_query(context, tuple_param)?;
 
         Ok(quote_spanned! { method.method_span() =>
 
             #validation_code
-            #query_builder_code
+            #batch_query
 
         })
     }
@@ -440,7 +440,7 @@ impl MultiRowInsertGenerator {
         })
     }
 
-    fn generate_query_builder(
+    fn generate_batch_query(
         context: &GenerationContext,
         tuple_param: &crate::dml::DmlParameter,
     ) -> syn::Result<TokenStream> {
@@ -464,33 +464,37 @@ impl MultiRowInsertGenerator {
         for &index in &indices {
             remaining[index] += 1;
         }
-        let bind_calls: Vec<_> = indices
-            .into_iter()
-            .map(|index| {
-                remaining[index] -= 1;
-                let idx = syn::Index::from(index);
-                if is_ref || remaining[index] > 0 {
-                    quote! { push_bind(&tuple.#idx) }
-                } else {
-                    quote! { push_bind(tuple.#idx) }
-                }
-            })
-            .collect();
+        let bind_calls = indices.into_iter().enumerate().map(|(column, index)| {
+            remaining[index] -= 1;
+            let idx = syn::Index::from(index);
+            let value = if is_ref || remaining[index] > 0 {
+                quote! { &tuple.#idx }
+            } else {
+                quote! { tuple.#idx }
+            };
+            let comma = (column > 0).then(|| quote! { sql.push_str(", "); });
+            quote! {
+                #comma
+                args.add(#value).map_err(sqlx::Error::Encode)?;
+                args.format_placeholder(&mut sql).expect("writing to a String is infallible");
+            }
+        });
 
-        let bind_chain = quote! { b.#(#bind_calls).* };
-
-        let on_conflict = sqlx_data_parser::extract_on_conflict_clause_from_statement(stmt)
-            .map(|clause| quote! { qb.push(#clause); })
-            .unwrap_or_else(|| quote! {});
-
+        let on_conflict = sqlx_data_parser::extract_on_conflict_clause_from_statement(stmt);
         let returning = sqlx_data_parser::extract_returning_clause_from_statement(stmt)
-            .map(|clause| {
-                let cleaned = clean_sqlx_cast_syntax_for_runtime(&clause);
-                quote! { qb.push(#cleaned); }
-            })
-            .unwrap_or_else(|| quote! {});
-
-        let execution = Self::build_execution(context)?;
+            .map(|clause| clean_sqlx_cast_syntax_for_runtime(&clause));
+        let tail = format!(
+            "{}{}",
+            on_conflict.unwrap_or_default(),
+            returning.unwrap_or_default()
+        );
+        let query = match (&context.fetch_method, &context.query_type) {
+            (FetchMethod::Execute, _) => quote! { sqlx::query_with },
+            (_, QueryType::QueryScalar) => quote! { sqlx::query_scalar_with },
+            (_, QueryType::QueryAs) => quote! { sqlx::query_as_with },
+            (_, QueryType::Query) => quote! { sqlx::query_with },
+        };
+        let fetch_call = &context.fetch_call;
 
         let empty_return = match context.fetch_method {
             FetchMethod::FetchOne => quote! { Err(sqlx_data::Error::RowNotFound) },
@@ -503,12 +507,20 @@ impl MultiRowInsertGenerator {
                 if rows.peek().is_none() {
                     return #empty_return;
                 }
-                let mut qb = sqlx::QueryBuilder::<sqlx_data::DB>::new(#insert_part);
-                qb.push_values(rows, |mut b, tuple| { #bind_chain; });
-                #on_conflict
-                #returning
-                #execution
-            }
+                use sqlx::Arguments as _;
+                let mut sql = String::from(concat!(#insert_part, " VALUES "));
+                let mut args = <sqlx_data::DB as sqlx::Database>::Arguments::default();
+                for (row_index, tuple) in rows.enumerate() {
+                    if row_index > 0 {
+                        sql.push_str(", ");
+                    }
+                    sql.push('(');
+                    #(#bind_calls)*
+                    sql.push(')');
+                }
+                sql.push_str(#tail);
+                #query(sqlx::AssertSqlSafe(sql), args)
+            } #fetch_call.await
         })
     }
 
@@ -547,18 +559,6 @@ impl MultiRowInsertGenerator {
             }
             _ => Err(syn::Error::new_spanned(&inner_type, "Expected tuple type")),
         }
-    }
-
-    fn build_execution(context: &GenerationContext) -> syn::Result<TokenStream> {
-        let fetch_call = &context.fetch_call;
-        Ok(match context.fetch_method {
-            FetchMethod::Execute => quote! { qb.build()#fetch_call.await },
-            _ => match context.query_type {
-                QueryType::QueryScalar => quote! { qb.build_query_scalar()#fetch_call.await },
-                QueryType::QueryAs => quote! { qb.build_query_as()#fetch_call.await },
-                _ => quote! { qb.build()#fetch_call.await },
-            },
-        })
     }
 
     fn generate_tuple_struct(context: &GenerationContext) -> syn::Result<TokenStream> {
