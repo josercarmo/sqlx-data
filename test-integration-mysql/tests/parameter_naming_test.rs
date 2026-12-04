@@ -1,6 +1,6 @@
 use futures::{Stream, TryStreamExt};
+use sqlx_data::{IntoParams, ParamsBuilder, Serial};
 use sqlx_data::{Pool, Result, dml};
-use sqlx_data::{Serial, SerialParams};
 
 // User model for tests
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
@@ -50,13 +50,14 @@ trait NamedParamRepo {
     fn stream_names(&self, age: u8, term: String) -> impl Stream<Item = sqlx_data::Result<String>>;
 
     #[dml(
-        "SELECT id, name, email, age as 'age: u8' FROM users WHERE (email = @term OR name = @term) AND age > @age"
+        "SELECT id, name, email, age as 'age: u8' FROM users WHERE (email LIKE @term OR name LIKE @term) AND age > @age ORDER BY CASE WHEN name = @preferred THEN 0 ELSE 1 END, id"
     )]
     async fn page_names(
         &self,
         age: u8,
         term: String,
-        params: SerialParams,
+        preferred: String,
+        params: impl IntoParams,
     ) -> sqlx_data::Result<Serial<User>>;
 }
 
@@ -136,11 +137,24 @@ mod tests {
                 .unwrap(),
             ["Alice"]
         );
-        let page = repo
-            .page_names(20, "Alice".into(), SerialParams::new(1, 5))
-            .await
-            .unwrap();
-        assert_eq!(page.total_items, 1);
-        assert_eq!(page.data[0].name, "Alice");
+        for (number, expected_ids) in [(1, vec![2, 1]), (2, vec![3])] {
+            let params = ParamsBuilder::new()
+                .filter()
+                .lte("id", 3)
+                .done()
+                .serial()
+                .page(number, 2)
+                .done()
+                .build();
+            let page = repo
+                .page_names(20, "%".into(), "Bob".into(), params)
+                .await
+                .unwrap();
+            assert_eq!(page.total_items, 3);
+            assert_eq!(
+                page.data.iter().map(|u| u.id).collect::<Vec<_>>(),
+                expected_ids
+            );
+        }
     }
 }

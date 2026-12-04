@@ -181,11 +181,26 @@ mod tests {
         let retrieved_profile: Profile = serde_json::from_value(profile_json).unwrap();
         assert_eq!(retrieved_profile, profile);
 
-        // Deserialize and verify preferences
-        if let Some(prefs_value) = preferences_json {
-            let retrieved_preferences: Preferences = serde_json::from_value(prefs_value).unwrap();
-            assert_eq!(retrieved_preferences, preferences);
-        } 
+        assert_eq!(
+            preferences_json,
+            Some(serde_json::to_value(&preferences).unwrap()),
+        );
+
+        let no_preferences = repo
+            .create_user_with_json_direct("No preferences".into(), profile.clone(), None)
+            .await
+            .unwrap();
+        let (_, _, stored_profile, stored_preferences) =
+            repo.find_user_by_id(no_preferences).await.unwrap().unwrap();
+        assert_eq!(stored_profile, serde_json::to_value(&profile).unwrap());
+        assert_eq!(stored_preferences, None);
+
+        let json_null = repo
+            .create_user_with_jsonb("JSON null", stored_profile, Some(serde_json::Value::Null))
+            .await
+            .unwrap();
+        let (_, _, _, stored_preferences) = repo.find_user_by_id(json_null).await.unwrap().unwrap();
+        assert_eq!(stored_preferences, Some(serde_json::Value::Null));
     }
 
     #[sqlx::test(migrations = "tests/migrations")]
