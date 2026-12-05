@@ -27,10 +27,12 @@ jobs:
           BACKEND: ${{ matrix.backend }}
           PACKAGE: ${{ matrix.package }}
         run: |
+          migrations=("$PACKAGE"/tests/migrations/*.sql)
           if [[ "$BACKEND" != sqlite ]]; then
             docker compose up -d --wait "$BACKEND-test"
+            migrations+=("$PACKAGE"/tests/migrations_datetime/*.sql "$PACKAGE"/tests/migrations_uuid/*.sql)
           fi
-          for migration in "$PACKAGE"/tests/migrations/*.sql; do
+          for migration in "${migrations[@]}"; do
             case "$BACKEND" in
               sqlite) sqlite3 /tmp/sqlx-data.db < "$migration" ;;
               mysql) docker compose exec -T mysql-test mysql -uroot -ptest_password test_db < "$migration" ;;
