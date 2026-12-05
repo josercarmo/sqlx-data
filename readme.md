@@ -551,7 +551,6 @@ trait FileRepo {
 ---
 
 ### Generics & Lifetimes
-Full support for Rust's type system:
 
 ```rust
 #[repo]
