@@ -203,9 +203,6 @@ When you define a repository trait with `#[repo]` and `#[dml]`, the macros gener
 trait UserRepo {
     #[dml("SELECT * FROM users WHERE id = ?")]
     async fn find_by_id(&self, id: i64) -> Result<User>;
-
-    #[dml("SELECT * FROM users WHERE age >= ?")]
-    async fn find_adults(&self, min_age: u8) -> Result<Vec<User>>;
 }
 
 // What gets generated (simplified):
@@ -217,19 +214,9 @@ trait UserRepo {
             .await
     }
 
-    async fn find_adults_query(&self, min_age: u8) -> Result<Vec<User>> {
-        sqlx::query_as!(User, "SELECT * FROM users WHERE age >= ?", min_age)
-            .fetch_all(self.get_pool())
-            .await
-    }
-
     // Original methods become default implementations
     async fn find_by_id(&self, id: i64) -> Result<User> {
         self.find_by_id_query(id).await
-    }
-
-    async fn find_adults(&self, min_age: u8) -> Result<Vec<User>> {
-        self.find_adults_query(min_age).await
     }
 
     // Must be implemented by user
