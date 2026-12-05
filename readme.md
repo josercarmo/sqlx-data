@@ -1,90 +1,805 @@
-# sqlx-data
+<h1 align="center">SQLx-Data</h1>
+<div align="center">
+ <strong>
+   🏗️ An advanced SQLx companion for type-safe query repositories
+ </strong>
+</div>
 
-Put SQL on a Rust trait method. Call it like any other method.
+<br />
+
+<div align="center">
+  <p align="center">
+    <img src="https://github.com/josercarmo/sqlx-data/raw/HEAD/resources/sqlxdata.jpg" alt="sqlx-data banner" width="50%">
+  </p>
+</div>
+
+<br />
+
+<div align="center">
+  <!-- Crates.io -->
+  <a href="https://crates.io/crates/sqlx-data">
+    <img src="https://img.shields.io/crates/v/sqlx-data.svg?style=flat-square"
+    alt="Crates.io version" /></a>
+  <!-- Docs -->
+  <a href="https://docs.rs/sqlx-data">
+    <img src="https://img.shields.io/badge/docs-latest-blue.svg?style=flat-square" alt="docs.rs docs" /></a>
+  <!-- Downloads -->
+  <a href="https://crates.io/crates/sqlx-data">
+    <img src="https://img.shields.io/crates/d/sqlx-data.svg?style=flat-square" alt="Download" />
+  </a>
+  <!-- License -->
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square" alt="License" /></a>
+</div>
+
+<div align="center">
+  <h4>
+    <a href="#quick-start">
+      Quick Start
+    </a>
+    <span> | </span>
+    <a href="#features">
+      Features
+    </a>
+    <span> | </span>
+    <a href="https://docs.rs/sqlx-data">
+      Docs
+    </a>
+    <span> | </span>
+    <a href="#examples">
+      Examples
+    </a>
+  </h4>
+</div>
+
+<br />
+
+Write SQL on a Rust trait and call it through ordinary async methods. SQLx-Data binds the arguments and fetches the result using your SQLx pool or transaction.
 
 ```rust
 #[repo]
-trait Users {
-    #[dml("SELECT id, name FROM users WHERE id = @id")]
-    async fn find(&self, id: i64) -> Result<Option<User>>;
+trait UserRepo {
+    #[dml("SELECT * FROM users WHERE id = ?")]
+    async fn find_by_id(&self, id: i64) -> Result<User>;
+
+    #[dml("SELECT * FROM users WHERE age >= ?")]
+    async fn find_adults(&self, min_age: u8) -> Result<Vec<User>>;
+
+    #[dml("SELECT * FROM users ORDER BY id")]
+    async fn find_all_cursor(&self, params: impl IntoParams) -> Result<Cursor<User>>;
+
+    #[dml("SELECT * FROM users WHERE age >= 18")]
+    fn stream_active(&self) -> impl Stream<Item = Result<User>>;
 }
 ```
 
-```rust
-let user = users.find(42).await?;
-```
-
-`@id` binds the argument. `Option<User>` asks SQLx for an optional row. Your repository supplies the pool through `get_pool()`, so callers only pass the ID. Works with PostgreSQL, MySQL, and SQLite.
-
-[SQLite starter](examples/hello-world) · [Axum CRUD example](examples/axum-crud-api) · [API docs](https://docs.rs/sqlx-data)
+---
 
 ## Features
 
-- **Checked SQL.** SQLx checks your base query against your schema at build time. Use `unchecked` on a method when you need runtime checking.
-- **Named parameters.** Use `@name` anywhere a value belongs, including more than once. Native positional placeholders work too. [Binding examples](test-integration-sqlite/tests/parameter_naming_test.rs)
-- **Typed results.** Return a scalar, struct, tuple, `Option<T>`, or `Vec<T>`. Return a stream to read rows as they arrive. [Tuples](test-integration-sqlite/tests/tuple_test.rs) · [Streams](test-integration-sqlite/tests/stream_basic_test.rs)
-- **Pagination, filters, and sorting.** Add them to a base query. Choose numbered pages with totals, offset slices, or cursor tokens. [Cursor examples](test-integration-sqlite/tests/pagination_cursor_test.rs)
-- **Batch writes and transactions.** Insert a collection of tuples in one statement. Pass an existing transaction when several writes belong together. [Batches](test-integration-sqlite/tests/insert_batch_test.rs) · [Executor variants](test-integration-sqlite/tests/generate_versions_test.rs)
-- **Reusable SQL.** Keep longer queries in `.sql` files, share column lists with aliases, or apply a scope across repository methods. [SQL files](test-integration-sqlite/tests/file_based_test.rs) · [Aliases](test-integration-sqlite/tests/alias_test.rs) · [Scopes](test-integration-sqlite/tests/scope_test.rs)
-- **JSON and other database types.** Bind a serializable struct with `#[dml("...", json)]`. Feature flags cover types such as UUIDs and dates. [JSON writes](test-integration-postgresql/tests/insert_json_test.rs) · [Feature flags](sqlx-data/Cargo.toml)
-- **Inspectable methods.** Hover over a method to see its generated implementation. You can override `find` and still call `find_query` inside it. [Hover demo](resources/hover_to_inspect.gif) · [Tracing examples](test-integration-sqlite/tests/tracing_test.rs)
+### 🎯 Core
 
-## Examples
+- **Zero boilerplate** — Write traits, not implementations
+- **Compile-time safety** — SQLx checks the base SQL against your schema at build time
+- **Smart type inference** — Returns `T`, `Option<T>`, `Vec<T>`, tuples, scalars and others
+- **Multi-database** — PostgreSQL, MySQL, SQLite
 
-### Page through a filtered list
+### 🚀 Advanced
 
-Start with the rows you want. Returning `Serial<User>` gives you both the page and the total matching count.
+- **[Pagination & Dynamic Queries](#pagination--dynamic-queries)**
+  Built-in Serial, Slice, and Cursor strategies. Automatically generates the correct `COUNT(*)` query for pagination metadata and handles complex dynamic filters via `ParamsBuilder`.
+
+- **[Parameter Naming](#parameter-naming)**
+  Use named parameters with `@parameter_name` syntax for cleaner, more readable queries. Parameters can appear in any order and be reused multiple times within the same query.
+
+- **[Aliases](#aliases)**
+  Keep your SQL DRY by defining reusable fragments (like common column sets or table joins) and injecting them using `{{mustache}}` syntax.
+
+- **[Scopes](#scopes)**
+  Rails-inspired query composability. Define reusable `WHERE` clauses or orderings that are **automatically injected** into every query in the repository. Supports Alias interpolation (e.g., `age > {{min_age}}`). Ideal for global patterns like 'SoftDeletable', 'Multi-tenancy', or 'Activable'.
+
+- **[Batch Operations](#batch-operations)**
+  Pass a collection of tuples to insert several rows in one statement.
+
+- **[JSON Support](#json-support)**
+  First-class JSON support. Use the `json` attribute to automatically serialize/deserialize complex Rust structs into database JSON columns without manual boilerplate.
+
+- **[Unchecked Queries](#unchecked-queries)**
+  An escape hatch for DDL, legacy queries, or dynamic SQL that cannot be verified at compile time. Use `unchecked` to bypass the macro's strict validation when necessary.
+
+- **[Method Variants](#method-variants)**
+  Generate `_with_tx`, `_with_conn`, and `_with_pool` variants for the methods you choose.
+
+- **[Streaming](#streaming)**
+  Return `impl Stream<Item = Result<T>>` to process large datasets efficiently row-by-row, keeping memory usage constant. Leverages SQLx's native [`fetch`](https://docs.rs/sqlx/latest/sqlx/query/struct.QueryAs.html#method.fetch) for zero-overhead streaming.
+
+- **[Tracing](#tracing)**
+  Instrument repository methods with the [`tracing`](https://crates.io/crates/tracing) crate.
+
+- **[Generics & Lifetimes](#generics--lifetimes)**
+  Full support for Rust's generic type system, allowing repositories to handle generic executors, lifetimes, and complex trait bounds.
+
+- **[Hover to inspect](#hover-to-inspect)**
+  Hover over any repository method in your IDE to see the exact SQL query and generated implementation code.
+
+## Feature Flags
+
+Choose one database backend and enable the types your application uses.
+
+### Database Features (choose one)
+- `sqlite` — SQLite database support
+- `mysql` — MySQL database support
+- `postgres` — PostgreSQL database support
+
+### Type Features
+- `json` — JSON support with automatic serialization (recommended)
+- `chrono` — Chrono date/time types
+- `time` — Time crate support
+- `uuid` — UUID type support
+- `bigdecimal` — BigDecimal support
+- `rust_decimal` — Rust Decimal support
+- `ipnet` — IP network types
+- `bit-vec` — Bit vector support
+- `mac_address` — MAC address types
+
+### Other Features
+- `tracing` — Automatic query instrumentation
+- `tls-native` — Native TLS support
+- `tls-rustls` — Rustls TLS support
+
+## Quick Start
+
+This checkout uses SQLx 0.9 and Rust 1.94+. The example assumes your application sits next to the repository. Adjust the path for your checkout.
+
+```toml
+[dependencies]
+sqlx-data = { path = "../sqlx-data/sqlx-data", features = ["sqlite", "json"] }
+sqlx = { version = "0.9", features = ["sqlite", "runtime-tokio", "macros"] }
+tokio = { version = "1", features = ["full"] }
+```
 
 ```rust
-#[dml("SELECT id, name FROM users ORDER BY id")]
-async fn list(&self, params: impl IntoParams) -> Result<Serial<User>>;
+use sqlx_data::{repo, dml, Pool, Result, QueryResult};
+
+#[derive(sqlx::FromRow)]
+struct User {
+    id: i64,
+    name: String,
+    email: String,
+}
+
+#[repo]
+trait UserRepo {
+    #[dml("SELECT * FROM users WHERE id = ?")]
+    async fn find_by_id(&self, id: i64) -> Result<User>;
+
+    #[dml("SELECT * FROM users WHERE age >= ?")]
+    async fn find_adults(&self, min_age: u8) -> Result<Vec<User>>;
+
+    #[dml("INSERT INTO users (name, email) VALUES (?, ?)")]
+    async fn create(&self, name: String, email: String) -> Result<QueryResult>;
+}
+
+struct App { pool: Pool }
+
+impl UserRepo for App {
+    fn get_pool(&self) -> &Pool { &self.pool }
+}
+
+// Given a SQLite pool and a users table:
+let app = App { pool };
+let adults = app.find_adults(18).await?;
 ```
+
+---
+
+## Under the Hood
+
+When you define a repository trait with `#[repo]` and `#[dml]`, the macros generate additional `_query` methods that contain the actual SQL execution logic. Your original methods become default implementations that call these generated methods, giving you the flexibility to override them with custom logic.
+
+```rust
+// What you write:
+#[repo]
+trait UserRepo {
+    #[dml("SELECT * FROM users WHERE id = ?")]
+    async fn find_by_id(&self, id: i64) -> Result<User>;
+
+    #[dml("SELECT * FROM users WHERE age >= ?")]
+    async fn find_adults(&self, min_age: u8) -> Result<Vec<User>>;
+}
+
+// What gets generated (simplified):
+trait UserRepo {
+    // Generated _query methods with actual SQL execution
+    async fn find_by_id_query(&self, id: i64) -> Result<User> {
+        sqlx::query_as!(User, "SELECT * FROM users WHERE id = ?", id)
+            .fetch_one(self.get_pool())
+            .await
+    }
+
+    async fn find_adults_query(&self, min_age: u8) -> Result<Vec<User>> {
+        sqlx::query_as!(User, "SELECT * FROM users WHERE age >= ?", min_age)
+            .fetch_all(self.get_pool())
+            .await
+    }
+
+    // Original methods become default implementations
+    async fn find_by_id(&self, id: i64) -> Result<User> {
+        self.find_by_id_query(id).await
+    }
+
+    async fn find_adults(&self, min_age: u8) -> Result<Vec<User>> {
+        self.find_adults_query(min_age).await
+    }
+
+    // Must be implemented by user
+    fn get_pool(&self) -> &Pool;
+}
+```
+
+Hover over a method in your editor to inspect its generated implementation.
+
+---
+
+## Pagination & Dynamic Queries
+
+Handle complex pagination scenarios with the fluent `ParamsBuilder` API.
+
+### 1. Zero-Boilerplate Filters
+Combine pagination, filtering, and sorting in a single object:
+
+```rust
+use sqlx_data::{Serial, IntoParams, ParamsBuilder, FilterValue};
+
+#[repo]
+trait UserRepo {
+    // One argument handles everything: defaults + client overrides
+    #[dml("SELECT * FROM users")]
+    async fn find_users(&self, params: impl IntoParams) -> Result<Serial<User>>;
+}
+
+// Client usage:
+let params = ParamsBuilder::new()
+    .serial()
+        .page(1, 20)      // Page 1, 20 items per page
+        .done()
+    .filter()
+        .gt("age", 18)    // WHERE age > 18
+        .like("name", "%Alice%") // AND name LIKE '%Alice%'
+        .done()
+    .sort()
+        .desc("id")       // ORDER BY id DESC
+        .asc("name")      // THEN BY name ASC
+        .done()
+    .build();
+
+// Limit client-selected filter and search columns to those exposed by this endpoint.
+params.validate_allowed_fields(&["users.name", "age", "name"])
+    .map_err(sqlx::Error::InvalidArgument)?;
+let result = repo.find_users(params).await?;
+```
+
+Filter, search, and sort fields accept column names such as `name` and `users.name`.
+Quote individual components in the database dialect for names containing spaces.
+For MySQL, use backticks and choose names without backslashes. The filter and search allowlist
+matches each supplied name exactly, including qualification and case.
+
+### 2. Cursor Pagination (Infinite Scroll)
+Cursor pages default to 20 items. The query fetches one extra row to detect the next page. A page size of zero requests one item. Invalid continuation tokens return an error.
+
+```rust
+use sqlx_data::{Cursor, ParamsBuilder};
+
+#[repo]
+trait FeedRepo {
+    // Automatically handles `before`/`after` cursors based on sorted fields
+    #[dml("SELECT * FROM posts")]
+    async fn user_feed(&self, params: impl IntoParams) -> Result<Cursor<Post>>;
+}
+
+// Initial Request:
+let params = ParamsBuilder::new()
+    .cursor()
+        .first_page()   // Start from beginning
+        .done()
+    .sort()
+        .desc("id")     // Critical: Cursor relies on stable sorting
+        .done()
+    .limit(10)          // Set limit on ParamsBuilder
+    .build();
+
+let page = repo.user_feed(params).await?;
+
+// Next Page:
+if let Some(next_cursor) = page.next_cursor {
+    let next_params = ParamsBuilder::new()
+        .cursor()
+            .next_cursor::<Post>(&next_cursor) // Type-safe continuation
+            .done()
+        .sort()
+            .desc("id")
+            .done()
+        .limit(10)          // Set limit on ParamsBuilder
+        .build();
+
+    let next_page = repo.user_feed(next_params).await?;
+}
+```
+
+### 3. Dynamic Search
+Built-in text search construction:
 
 ```rust
 let params = ParamsBuilder::new()
-    .filter().like("name", "Ada%").done()
-    .serial().page(1, 20).done()
+    .slice()
+        .page(1, 50)
+        .done()
+    .search()
+        .query("alice")        // Search term
+        .fields(["username", "email"]) // Columns to search
+        .case_sensitive(false)
+        .done()
     .build();
 
-let page = users.list(params).await?;
-println!("Matches: {}", page.total_items);
+// Generates:
+// WHERE ... AND (username LIKE '%alice%' OR email LIKE '%alice%')
 ```
 
-For a “load more” button, use `Slice<User>` and read `has_next`. For a feed, use `Cursor<User>` with a stable sort and a unique tie-breaker.
+---
 
-### Insert several rows
+## Parameter Naming
 
-Write the `VALUES` clause once. Each tuple supplies one row. This SQLite example returns the new IDs.
+Clean, readable queries with named parameters using `@parameter_name` syntax. Parameters can be defined in any order and reused multiple times.
+
+### Basic Named Parameters
+```rust
+#[repo]
+trait UserRepo {
+    // Single named parameter
+    #[dml("SELECT * FROM users WHERE name = @name")]
+    async fn find_by_name(&self, name: String) -> Result<Vec<User>>;
+
+    // Multiple named parameters in any order
+    #[dml("SELECT * FROM users WHERE age > @min_age AND name LIKE @pattern")]
+    async fn find_by_age_and_name(&self, pattern: String, min_age: u8) -> Result<Vec<User>>;
+}
+```
+
+### Parameter Reuse
+PostgreSQL, SQLite and MySQL support repeated named parameters.
+```rust
+#[repo]
+trait UserRepo {
+    // @search_term used twice
+    #[dml("SELECT * FROM users WHERE (name = @search_term OR email = @search_term) AND age > @min_age")]
+    async fn search_user(&self, search_term: String, min_age: u8) -> Result<Vec<User>>;
+}
+```
+
+### Positional parameters
+
+Each query uses one parameter style. Use `@name` throughout a named query, or use the database's native positional markers throughout a positional query. The macro rejects queries that mix the two styles. Text inside quoted literals and ordinary comments is preserved.
+
+### Complex Queries
+Named parameters shine in complex queries with many conditions:
+```rust
+#[repo]
+trait UserRepo {
+    #[dml("
+        SELECT u.*, COUNT(o.id) as order_count
+        FROM users u
+        LEFT JOIN orders o ON u.id = o.user_id
+        WHERE u.age BETWEEN @min_age AND @max_age
+          AND u.created_at >= @start_date
+          AND u.status = @status
+        GROUP BY u.id
+        HAVING COUNT(o.id) >= @min_orders
+        ORDER BY u.created_at DESC
+    ")]
+    async fn find_active_customers(
+        &self,
+        min_age: u8,
+        max_age: u8,
+        start_date: chrono::NaiveDateTime,
+        status: String,
+        min_orders: i32
+    ) -> Result<Vec<CustomerStats>>;
+}
+```
+
+## Aliases
+
+Reusable SQL fragments for DRY code:
 
 ```rust
-#[dml("INSERT INTO users (name, email) VALUES (?, ?) RETURNING id")]
-async fn invite(&self, rows: Vec<(String, String)>) -> Result<Vec<i64>>;
+#[repo]
+#[alias(user_columns = "id, name, email, age")]
+#[alias(user_table = "users")]
+#[alias(active_filter = "WHERE age >= 18")]
+trait UserRepo {
+    #[dml("SELECT {{user_columns}} FROM {{user_table}} {{active_filter}}")]
+    async fn find_adults(&self) -> Result<Vec<User>>;
+
+    #[dml("SELECT COUNT(*) FROM {{user_table}} {{active_filter}}")]
+    async fn count_adults(&self) -> Result<i64>;
+}
 ```
 
-### Stream a result set
+---
 
-A regular `fn` returning a stream lets the caller process each row as it arrives.
+## Scopes
+
+Automatic query enhancement — define once, apply everywhere:
+
+**Pro tip:** Perfect for Rails-like patterns such as multi-tenancy (`tenant_id = ?`), soft deletes (`archived_at IS NULL`), and active records (`status = 'active'`).
 
 ```rust
-#[dml("SELECT id, name FROM users ORDER BY id")]
-fn export(&self) -> impl Stream<Item = Result<User>> + Send;
+#[repo]
+#[alias(min_age = "18")]
+#[scope(adults = "age >= {{min_age}}")]
+#[scope(named = "name IS NOT NULL")]
+#[scope(recent_birth = "birth_year > 2000")]
+#[scope(ordered = "age DESC", target = "order_by")]
+trait UserRepo {
+    // All scopes automatically applied
+    #[dml("SELECT * FROM users")]
+    async fn find_all(&self) -> Result<Vec<User>>;
+
+    // Ignore specific scopes when needed
+    #[scope_ignore(ordered)]
+    #[dml("SELECT * FROM users ORDER BY name")]
+    async fn find_alphabetical(&self) -> Result<Vec<User>>;
+}
 ```
 
-## Try it
+**Generated SQL:**
+```sql
+-- find_all() becomes:
+SELECT * FROM users
+WHERE age >= 18
+  AND name IS NOT NULL
+  AND birth_year > 2000
+ORDER BY age DESC
 
-With Rust 1.94+ installed, run the SQLite example from this checkout:
-
-```sh
-DATABASE_URL=sqlite::memory: cargo run -p hello-world
+-- find_alphabetical() becomes:
+SELECT * FROM users
+WHERE age >= 18
+  AND name IS NOT NULL
+  AND birth_year > 2000
+ORDER BY name
 ```
 
-To use this checkout from a sibling app, add these entries under `[dependencies]`. Pick one backend for both crates.
+---
 
-```toml
-sqlx-data = { path = "../sqlx-data/sqlx-data", features = ["sqlite"] }
-sqlx = { version = "0.9", features = ["sqlite", "macros", "runtime-tokio"] }
+## Batch Operations
+
+Supply one `VALUES` row of placeholders. The macro repeats that row for each tuple in the collection and preserves the upsert and `RETURNING` clauses. Use scalar arguments for `INSERT ... SELECT`.
+
+```rust
+#[repo]
+trait UserRepo {
+    #[dml("INSERT INTO users (name, email, age) VALUES (?, ?, ?)")]
+    async fn insert_batch(&self, rows: Vec<(String, String, u8)>) -> Result<QueryResult>;
+}
+
+// Usage
+let users = vec![
+    ("Alice".into(), "alice@example.com".into(), 30),
+    ("Bob".into(), "bob@example.com".into(), 25),
+    ("Charlie".into(), "charlie@example.com".into(), 35),
+];
+
+repo.insert_batch(users).await?;
 ```
 
-For queries that use tables, point `DATABASE_URL` at a database with your migrations applied. For offline builds, run `cargo sqlx prepare` against that database, commit the `.sqlx` directory, and set `SQLX_OFFLINE=true`.
+---
 
-[Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
+### Streaming
+Best for: Large datasets, memory efficiency
+
+Uses SQLx's native [`fetch`](https://docs.rs/sqlx/latest/sqlx/query/struct.QueryAs.html#method.fetch) method for zero-overhead row-by-row processing, keeping memory usage constant regardless of result set size.
+
+```rust
+use futures::Stream;
+
+#[repo]
+trait UserRepo {
+    // Return impl Stream for memory-efficient processing
+    #[dml("SELECT * FROM users WHERE age >= 18")]
+    fn stream_active(&self) -> impl Stream<Item = Result<User>> + Send;
+}
+
+// Usage
+let mut stream = repo.stream_active();
+while let Some(user) = stream.next().await {
+    println!("Processing {}", user?.name);
+}
+```
+
+---
+
+### JSON Support
+Automatic JSON serialization/deserialization:
+
+```rust
+use sqlx::types::Json;
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize)]
+struct UserProfile {
+    email: String,
+    age: u32,
+    department: String,
+}
+
+#[repo]
+trait UserRepo {
+    // Automatic JSON serialization for parameters using 'json' attribute
+    #[dml("INSERT INTO json_users (name, profile_json) VALUES (?, ?)", json)]
+    async fn save_profile(&self, name: String, profile: UserProfile) -> Result<QueryResult>;
+
+    // Type-safe JSON retrieval
+    #[dml("SELECT id, name, profile_json, preferences FROM json_users WHERE id = ?")]
+    async fn find_raw_json(&self, id: i64) -> Result<Option<(i64, String, Json<JsonValue>, Option<JsonValue>)>>;
+}
+```
+
+---
+
+### Unchecked Queries
+Checked queries need a migrated database via `DATABASE_URL` in both debug and release builds. For offline builds, commit the metadata from `cargo sqlx prepare` and set `SQLX_OFFLINE=true`.
+
+Use `unchecked` to skip SQLx verification for an individual query.
+
+```rust
+#[repo]
+trait AdminRepo {
+    // Use 'unchecked' to skip SQL validation for dynamic queries
+    #[dml("SELECT * FROM information_schema.tables WHERE table_name = ?", unchecked)]
+    async fn check_table_exists(&self, table_name: String) -> Result<Vec<String>>;
+
+}
+```
+
+---
+
+### Binary Data (BLOBs)
+Efficient handling of binary data:
+
+```rust
+use bytes::Bytes;
+
+#[repo]
+trait FileRepo {
+    #[dml("INSERT INTO files (name, content_type, file_size, data, is_compressed) VALUES (?, ?, ?, ?, ?)")]
+    async fn upload(
+        &self,
+        name: String,
+        content_type: String,
+        file_size: u32,
+        data: bytes::Bytes,
+        is_compressed: bool
+    ) -> Result<QueryResult>;
+
+    #[dml("SELECT data FROM files WHERE id = ?")]
+    async fn download(&self, id: i64) -> Result<Vec<u8>>;
+}
+```
+
+---
+
+### Generics & Lifetimes
+Full support for Rust's type system:
+
+```rust
+#[repo]
+trait GenericRepo {
+    // Support for lifetime parameters
+    #[dml("SELECT * FROM users WHERE name = ?")]
+    async fn find_by_name<'a>(&self, name: &'a str) -> Result<Option<User>>;
+
+    // Support for custom executors (transactions, connections)
+    #[dml("INSERT INTO logs (msg) VALUES (?)")]
+    async fn log_with_executor<'e, E>(&self, executor: E, msg: &str) -> Result<QueryResult>
+    where
+        E: sqlx::Executor<'e, Database = sqlx::MySql>;
+}
+```
+
+---
+
+### Method Variants
+
+Generate multiple executor variants automatically, or pass executors directly as parameters:
+
+```rust
+#[repo]
+trait UserRepo {
+    #[generate_versions(pool, tx, conn, exec)]
+    #[dml("UPDATE users SET name = ? WHERE id = ?")]
+    async fn update_name(&self, name: String, id: i64) -> Result<QueryResult>;
+}
+
+// Generates 5 methods:
+// - update_name(&self, ...)                           // uses get_pool()
+// - update_name_with_pool(&self, pool: &Pool, ...)    // explicit pool
+// - update_name_with_tx(&self, tx: &mut Transaction, ...)
+// - update_name_with_conn(&self, conn: &mut Connection, ...)
+// - update_name_with_executor(&self, exec: impl Executor, ...)
+
+// Usage
+let mut tx = pool.begin().await?;
+repo.update_name_with_tx(&mut tx, "Alice".into(), 1).await?;
+repo.update_name_with_tx(&mut tx, "Bob".into(), 2).await?;
+tx.commit().await?;
+```
+
+**Alternative: Direct Executor Parameters**
+
+You can also pass executors directly as method parameters without code generation:
+
+```rust
+#[repo]
+trait UserRepo {
+    // Method with explicit pool parameter
+    #[dml("SELECT * FROM users WHERE id = ?")]
+    async fn find_by_id_with_pool(&self, id: i64, pool: &Pool) -> Result<User>;
+
+    // Method with transaction parameter
+    #[dml("SELECT * FROM users WHERE id = ?")]
+    async fn find_by_id_with_tx(&self, id: i64, tx: &mut Transaction<'_>) -> Result<User>;
+
+    // Method with connection parameter
+    #[dml("SELECT * FROM users WHERE id = ?")]
+    async fn find_by_id_with_conn(&self, id: i64, conn: &mut Connection) -> Result<User>;
+
+    // Generic executor support
+    #[dml("INSERT INTO users (name) VALUES (?)")]
+    async fn create_user<'e, E>(&self, name: String, executor: impl Executor<'_>) -> Result<QueryResult>;
+}
+
+// Usage
+let user = repo.find_by_id_with_pool(1, &pool).await?;
+let user = repo.find_by_id_with_tx(2, &mut tx).await?;
+let user = repo.find_by_id_with_conn(3, &mut conn).await?;
+repo.create_user("Alice".into(), &pool).await?;  // Works with any executor
+```
+
+---
+
+## Tracing
+
+Built-in observability powered by the [`tracing`](https://crates.io/crates/tracing) library. Zero configuration required to get detailed logs automatically instrumented with [`#[instrument]`](https://docs.rs/tracing/latest/tracing/attr.instrument.html):
+
+```rust
+use tracing::instrument;
+
+#[repo]
+trait UserRepo {
+    #[dml("SELECT * FROM users WHERE id = ?")]
+    #[instrument(skip(self))]
+    async fn find_by_id(&self, id: i64) -> Result<User>;
+}
+
+// Automatically logs:
+// - Method entry/exit
+// - Parameters (except skipped ones)
+// - Execution time
+// - Errors
+```
+
+---
+
+## Hover to Inspect
+
+See the generated SQL and implementation in your IDE:
+
+![Hover to see generated code](https://github.com/josercarmo/sqlx-data/raw/HEAD/resources/hover_to_inspect.gif)
+
+**Pro tip:** Copy the generated code to override methods or call `_query` methods from custom logic:
+
+```rust
+impl UserRepo for App {
+    fn get_pool(&self) -> &Pool { &self.pool }
+
+    // Override generated method with custom logic
+    async fn find_by_id(&self, id: i64) -> Result<User> {
+        // Add logging, caching, validation, etc.
+        log::info!("Finding user with id: {}", id);
+        self.find_by_id_query(id).await
+    }
+
+}
+```
+
+---
+
+### Complex Queries
+
+```rust
+#[repo]
+trait UserRepo {
+    #[dml("
+        SELECT
+            u.id,
+            u.name,
+            COUNT(o.id) as order_count,
+            SUM(o.total) as total_spent
+        FROM users u
+        LEFT JOIN orders o ON u.id = o.user_id
+        WHERE u.age >= ?
+        GROUP BY u.id, u.name
+        HAVING COUNT(o.id) > ?
+        ORDER BY total_spent DESC
+    ")]
+    async fn find_top_customers(
+        &self,
+        min_age: u8,
+        min_orders: i32
+    ) -> Result<Vec<CustomerStats>>;
+}
+```
+
+### File-based Queries
+
+```rust
+#[repo]
+trait UserRepo {
+    #[dml(file = "queries/complex_user_report.sql")]
+    async fn generate_report(&self) -> Result<Vec<ReportRow>>;
+}
+```
+
+---
+
+## Supported Return Types
+
+| Return Type | Example | Fetch Strategy |
+|------------|---------|----------------|
+| `T` | `User` | `fetch_one` |
+| `Option<T>` | `Option<User>` | `fetch_optional` |
+| `Vec<T>` | `Vec<User>` | `fetch_all` |
+| Scalar | `i64`, `String`, `bool` | `fetch_one` |
+| Tuple | `(String, i64)` | `fetch_one` |
+| `Vec<Tuple>` | `Vec<(String, i64)>` | `fetch_all` |
+| `Serial<T>` | `Serial<User>` | Paginated |
+| `Slice<T>` | `Slice<User>` | Paginated |
+| `Cursor<T>` | `Cursor<User>` | Paginated |
+| Database-specific | `MySqlQueryResult`, `PgQueryResult` | `execute` |
+
+---
+
+## Database Support
+
+| Database | Placeholder | Example |
+|----------|-------------|---------|
+| **MySQL** | `?` | `WHERE id = ?` |
+| **PostgreSQL** | `$1`, `$2` | `WHERE id = $1` |
+| **SQLite** | `$1`, `$2` | `WHERE id = $1` |
+
+---
+
+## Examples
+
+- [`hello-world`](examples/hello-world) — A minimal setup to get started.
+- [`axum-crud-api`](examples/axum-crud-api) — A PostgreSQL repository used by Axum handlers.
+
+---
+
+## Contributing
+
+Contributions are welcome! Please see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+---
+
+## License
+
+[MIT](LICENSE)
+
+---
+
+## Acknowledgments
+
+Built on top of the excellent [SQLx](https://github.com/launchbadge/sqlx) library.
+Powered by [syn](https://github.com/dtolnay/syn), [quote](https://github.com/dtolnay/quote), and [proc-macro2](https://github.com/dtolnay/proc-macro2) for macro expansion.
+SQL parsing and validation leverage [sqlparser](https://github.com/sqlparser-rs/sqlparser-rs).
