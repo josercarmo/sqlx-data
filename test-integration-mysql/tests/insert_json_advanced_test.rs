@@ -1,6 +1,7 @@
 #![cfg(all(feature = "json"))]
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value as JsonValue;
 use sqlx_data::{Pool, QueryResult, Result, dml, repo};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -28,7 +29,7 @@ trait HashMapRepo {
         "INSERT INTO json_users (name, profile_json) VALUES ('test', ?)",
         json
     )]
-    async fn insert_hashmap_returning(&self, data: HashMap<String, i32>) -> Result<u64>;
+    async fn insert_integer_map(&self, data: HashMap<String, i32>) -> Result<QueryResult>;
 
     #[dml("UPDATE json_users SET profile_json = ? WHERE id = ?", json)]
     async fn update_hashmap(
@@ -44,22 +45,22 @@ trait HashMapRepo {
     async fn delete_with_hashmap(&self, filters: HashMap<String, bool>) -> Result<QueryResult>;
 
     #[dml(
-        "SELECT JSON_EXTRACT(profile_json, '$.email') as email FROM json_users WHERE id = ?",
+        "SELECT JSON_UNQUOTE(JSON_EXTRACT(profile_json, '$.email')) as email FROM json_users WHERE id = ?",
         json
     )]
     async fn select_json_extract_string(&self, id: i64) -> Result<Option<String>>;
 
     #[dml(
-        "SELECT JSON_EXTRACT(profile_json, '$.age') as age FROM json_users WHERE id = ?",
+        "SELECT CAST(JSON_EXTRACT(profile_json, '$.age') AS SIGNED) as age FROM json_users WHERE id = ?",
         json
     )]
-    async fn select_json_extract_number(&self, id: i64) -> Result<Option<i32>>;
+    async fn select_json_extract_number(&self, id: i64) -> Result<Option<i64>>;
 
-    #[dml("SELECT profile_json ->> '$.name' as name FROM json_users WHERE id = ?")]
+    #[dml("SELECT profile_json ->> '$.city' as city FROM json_users WHERE id = ?")]
     async fn select_json_arrow_text(&self, id: i64) -> Result<Option<String>>;
 
     #[dml("SELECT profile_json -> '$.skills' as skills FROM json_users WHERE id = ?")]
-    async fn select_json_arrow_object(&self, id: i64) -> Result<Option<String>>;
+    async fn select_json_arrow_object(&self, id: i64) -> Result<Option<JsonValue>>;
 
     #[dml("SELECT COUNT(*) FROM json_users WHERE JSON_EXTRACT(profile_json, '$.active') = ?")]
     async fn count_by_json_field(&self, active: bool) -> Result<i64>;
@@ -197,15 +198,15 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "tests/migrations")]
-    async fn test_insert_hashmap_returning(pool: Pool) {
+    async fn test_insert_integer_map(pool: Pool) {
         let app = HashMapApp { pool };
         let mut data = HashMap::new();
         data.insert("count".to_string(), 42);
         data.insert("value".to_string(), 100);
 
-        let result = app.insert_hashmap_returning(data).await;
+        let result = app.insert_integer_map(data).await;
         assert!(result.is_ok());
-        let id = result.unwrap();
+        let id = result.unwrap().last_insert_id();
         assert!(id > 0);
     }
 
@@ -215,7 +216,7 @@ mod tests {
 
         let mut data = HashMap::new();
         data.insert("test".to_string(), 1);
-        let id = app.insert_hashmap_returning(data).await.unwrap();
+        let id = app.insert_integer_map(data).await.unwrap().last_insert_id();
 
         let mut update_data = HashMap::new();
         update_data.insert(
@@ -263,11 +264,11 @@ mod tests {
     async fn test_json_arrow_operators(pool: Pool) {
         let app = HashMapApp { pool };
 
-        let result = app.select_json_arrow_text(1).await;
-        assert!(result.is_ok());
+        let city = app.select_json_arrow_text(1).await.unwrap();
+        assert_eq!(city.as_deref(), Some("Seattle"));
 
-        let result = app.select_json_arrow_object(1).await;
-        assert!(result.is_ok());
+        let skills = app.select_json_arrow_object(1).await.unwrap();
+        assert_eq!(skills, Some(serde_json::json!(["Rust", "Python", "SQL"])));
     }
 
     #[sqlx::test(
@@ -422,7 +423,7 @@ mod tests {
 
         let mut data = HashMap::new();
         data.insert("test".to_string(), 1);
-        let id = app.insert_hashmap_returning(data).await.unwrap();
+        let id = app.insert_integer_map(data).await.unwrap().last_insert_id();
 
         let mut prefs = HashMap::new();
         prefs.insert("darkMode".to_string(), true);

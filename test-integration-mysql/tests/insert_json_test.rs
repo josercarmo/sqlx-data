@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
-use sqlx_data::{Pool, Result, dml, repo};
+use sqlx_data::{Pool, QueryResult, Result, dml, repo};
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Profile {
@@ -34,7 +34,7 @@ trait JsonUserRepo {
         name: impl Into<String>,
         profile: Json<Profile>,
         preferences: Option<Json<Preferences>>,
-    ) -> Result<u64>;
+    ) -> Result<QueryResult>;
 
     #[dml(
         r#"
@@ -48,7 +48,7 @@ trait JsonUserRepo {
         name: String,
         profile: Profile,
         preferences: Option<Preferences>,
-    ) -> Result<u64>;
+    ) -> Result<QueryResult>;
 }
 
 pub struct JsonUserApp {
@@ -84,12 +84,13 @@ mod tests {
             language: Some("en".into()),
         };
 
-        let user_id = repo
+        let result = repo
             .create_user_with_json_struct("Eve Taylor", Json(profile), Some(Json(preferences)))
             .await
             .unwrap();
 
-        assert!(user_id > 0);
+        assert_eq!(result.rows_affected(), 1);
+        assert!(result.last_insert_id() > 0);
     }
 
     #[sqlx::test(migrations = "tests/migrations")]
@@ -111,11 +112,12 @@ mod tests {
             language: Some("en".into()),
         };
 
-        let user_id = repo
+        let result = repo
             .create_user_with_json_direct("Frank Wilson".to_string(), profile, Some(preferences))
             .await
             .unwrap();
 
-        assert!(user_id > 0);
+        assert_eq!(result.rows_affected(), 1);
+        assert!(result.last_insert_id() > 0);
     }
 }
