@@ -455,14 +455,10 @@ trait UserRepo {
     async fn insert_batch(&self, rows: Vec<(String, String, u8)>) -> Result<QueryResult>;
 }
 
-// Usage
-let users = vec![
+repo.insert_batch(vec![
     ("Alice".into(), "alice@example.com".into(), 30),
     ("Bob".into(), "bob@example.com".into(), 25),
-    ("Charlie".into(), "charlie@example.com".into(), 35),
-];
-
-repo.insert_batch(users).await?;
+]).await?;
 ```
 
 ---
