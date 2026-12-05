@@ -486,7 +486,8 @@ while let Some(user) = stream.next().await {
 ---
 
 ### JSON Support
-Automatic JSON serialization/deserialization:
+
+Pass a `UserProfile` to the insert and read it back as `Json<UserProfile>`.
 
 ```rust
 use sqlx::types::Json;
@@ -501,13 +502,11 @@ struct UserProfile {
 
 #[repo]
 trait UserRepo {
-    // Automatic JSON serialization for parameters using 'json' attribute
     #[dml("INSERT INTO json_users (name, profile_json) VALUES (?, ?)", json)]
     async fn save_profile(&self, name: String, profile: UserProfile) -> Result<QueryResult>;
 
-    // Type-safe JSON retrieval
-    #[dml("SELECT id, name, profile_json, preferences FROM json_users WHERE id = ?")]
-    async fn find_raw_json(&self, id: i64) -> Result<Option<(i64, String, Json<JsonValue>, Option<JsonValue>)>>;
+    #[dml("SELECT profile_json AS 'profile_json!: Json<UserProfile>' FROM json_users WHERE id = ?")]
+    async fn find_profile(&self, id: i64) -> Result<Option<Json<UserProfile>>>;
 }
 ```
 
