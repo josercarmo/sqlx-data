@@ -1,58 +1,24 @@
 <h1 align="center">SQLx-Data</h1>
-<div align="center">
- <strong>
-   🏗️ An advanced SQLx companion for type-safe query repositories
- </strong>
-</div>
 
-<br />
+<p align="center"><strong>🏗️ An advanced SQLx companion for type-safe query repositories</strong></p>
 
-<div align="center">
-  <p align="center">
-    <img src="https://github.com/josercarmo/sqlx-data/raw/HEAD/resources/sqlxdata.jpg" alt="sqlx-data banner" width="50%">
-  </p>
-</div>
+<p align="center">
+  <img src="https://raw.githubusercontent.com/josercarmo/sqlx-data/HEAD/resources/sqlxdata.jpg" alt="sqlx-data banner" width="50%">
+</p>
 
-<br />
+<p align="center">
+  <a href="https://crates.io/crates/sqlx-data"><img src="https://img.shields.io/crates/v/sqlx-data.svg?style=flat-square" alt="Crates.io version"></a>
+  <a href="https://docs.rs/sqlx-data"><img src="https://img.shields.io/badge/docs-latest-blue.svg?style=flat-square" alt="docs.rs docs"></a>
+  <a href="https://crates.io/crates/sqlx-data"><img src="https://img.shields.io/crates/d/sqlx-data.svg?style=flat-square" alt="Download"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square" alt="License"></a>
+</p>
 
-<div align="center">
-  <!-- Crates.io -->
-  <a href="https://crates.io/crates/sqlx-data">
-    <img src="https://img.shields.io/crates/v/sqlx-data.svg?style=flat-square"
-    alt="Crates.io version" /></a>
-  <!-- Docs -->
-  <a href="https://docs.rs/sqlx-data">
-    <img src="https://img.shields.io/badge/docs-latest-blue.svg?style=flat-square" alt="docs.rs docs" /></a>
-  <!-- Downloads -->
-  <a href="https://crates.io/crates/sqlx-data">
-    <img src="https://img.shields.io/crates/d/sqlx-data.svg?style=flat-square" alt="Download" />
-  </a>
-  <!-- License -->
-  <a href="LICENSE">
-    <img src="https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square" alt="License" /></a>
-</div>
-
-<div align="center">
-  <h4>
-    <a href="#quick-start">
-      Quick Start
-    </a>
-    <span> | </span>
-    <a href="#features">
-      Features
-    </a>
-    <span> | </span>
-    <a href="https://docs.rs/sqlx-data">
-      Docs
-    </a>
-    <span> | </span>
-    <a href="#examples">
-      Examples
-    </a>
-  </h4>
-</div>
-
-<br />
+<p align="center">
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#features">Features</a> ·
+  <a href="https://docs.rs/sqlx-data">Docs</a> ·
+  <a href="#examples">Examples</a>
+</p>
 
 Write SQL on a Rust trait and call it through ordinary async methods. SQLx-Data binds the arguments and fetches the result using your SQLx pool or transaction.
 
@@ -608,7 +574,7 @@ let user = repo.find_by_id_with_tx(2, &mut tx).await?;
 
 ## Tracing
 
-Built-in observability powered by the [`tracing`](https://crates.io/crates/tracing) library. Zero configuration required to get detailed logs automatically instrumented with [`#[instrument]`](https://docs.rs/tracing/latest/tracing/attr.instrument.html):
+With the `tracing` feature enabled, calling `find_by_id` creates a span for the generated query method with `id` as a field.
 
 ```rust
 use tracing::instrument;
@@ -619,12 +585,6 @@ trait UserRepo {
     #[instrument(skip(self))]
     async fn find_by_id(&self, id: i64) -> Result<User>;
 }
-
-// Automatically logs:
-// - Method entry/exit
-// - Parameters (except skipped ones)
-// - Execution time
-// - Errors
 ```
 
 ---
