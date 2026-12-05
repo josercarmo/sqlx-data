@@ -464,16 +464,14 @@ repo.insert_batch(vec![
 ---
 
 ### Streaming
-Best for: Large datasets, memory efficiency
 
-Uses SQLx's native [`fetch`](https://docs.rs/sqlx/latest/sqlx/query/struct.QueryAs.html#method.fetch) method for zero-overhead row-by-row processing, keeping memory usage constant regardless of result set size.
+Use a stream to process rows as they arrive instead of collecting them into a `Vec`.
 
 ```rust
-use futures::Stream;
+use futures::{Stream, StreamExt};
 
 #[repo]
 trait UserRepo {
-    // Return impl Stream for memory-efficient processing
     #[dml("SELECT * FROM users WHERE age >= 18")]
     fn stream_active(&self) -> impl Stream<Item = Result<User>> + Send;
 }
