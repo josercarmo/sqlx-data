@@ -520,7 +520,6 @@ Use `unchecked` to skip SQLx verification for an individual query.
 ```rust
 #[repo]
 trait AdminRepo {
-    // Use 'unchecked' to skip SQL validation for dynamic queries
     #[dml("SELECT * FROM information_schema.tables WHERE table_name = ?", unchecked)]
     async fn check_table_exists(&self, table_name: String) -> Result<Vec<String>>;
 
