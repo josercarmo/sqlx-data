@@ -102,14 +102,14 @@ struct User {
 
 #[repo]
 trait UserRepo {
-    #[dml("SELECT * FROM users WHERE id = ?")]
+    #[dml("SELECT id, name, email FROM users WHERE id = ?")]
     async fn find_by_id(&self, id: i64) -> Result<User>;
 
-    #[dml("SELECT * FROM users WHERE age >= ?")]
+    #[dml("SELECT id, name, email FROM users WHERE age >= ?")]
     async fn find_adults(&self, min_age: u8) -> Result<Vec<User>>;
 
-    #[dml("INSERT INTO users (name, email) VALUES (?, ?)")]
-    async fn create(&self, name: String, email: String) -> Result<QueryResult>;
+    #[dml("INSERT INTO users (name, email, age) VALUES (?, ?, ?)")]
+    async fn create(&self, name: String, email: String, age: u8) -> Result<QueryResult>;
 }
 
 struct App { pool: Pool }
