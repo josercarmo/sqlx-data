@@ -1,24 +1,15 @@
-<h1 align="center">SQLx-Data</h1>
+# SQLx-Data
 
-<p align="center"><strong>🏗️ An advanced SQLx companion for type-safe query repositories</strong></p>
+**🏗️ An advanced SQLx companion for type-safe query repositories**
 
-<p align="center">
-  <img src="https://raw.githubusercontent.com/josercarmo/sqlx-data/HEAD/resources/sqlxdata.jpg" alt="sqlx-data banner" width="50%">
-</p>
+![SQLx-Data banner](https://raw.githubusercontent.com/josercarmo/sqlx-data/HEAD/resources/sqlxdata.jpg)
 
-<p align="center">
-  <a href="https://crates.io/crates/sqlx-data"><img src="https://img.shields.io/crates/v/sqlx-data.svg?style=flat-square" alt="Crates.io version"></a>
-  <a href="https://docs.rs/sqlx-data"><img src="https://img.shields.io/badge/docs-latest-blue.svg?style=flat-square" alt="docs.rs docs"></a>
-  <a href="https://crates.io/crates/sqlx-data"><img src="https://img.shields.io/crates/d/sqlx-data.svg?style=flat-square" alt="Download"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square" alt="License"></a>
-</p>
+[![Crates.io version](https://img.shields.io/crates/v/sqlx-data.svg?style=flat-square)](https://crates.io/crates/sqlx-data)
+[![API docs](https://img.shields.io/badge/docs-latest-blue.svg?style=flat-square)](https://docs.rs/sqlx-data)
+[![Downloads](https://img.shields.io/crates/d/sqlx-data.svg?style=flat-square)](https://crates.io/crates/sqlx-data)
+[![MIT license](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE)
 
-<p align="center">
-  <a href="#quick-start">Quick Start</a> ·
-  <a href="#features">Features</a> ·
-  <a href="https://docs.rs/sqlx-data">Docs</a> ·
-  <a href="#examples">Examples</a>
-</p>
+[Quick Start](#quick-start) · [Features](#features) · [Docs](https://docs.rs/sqlx-data) · [Examples](#examples)
 
 Write SQL on a Rust trait and call it through ordinary async methods. SQLx-Data binds the arguments and fetches the result using your SQLx pool or transaction.
 
@@ -346,6 +337,16 @@ trait UserRepo {
 }
 ```
 
+### File-based Queries
+
+```rust
+#[repo]
+trait UserRepo {
+    #[dml(file = "queries/complex_user_report.sql")]
+    async fn generate_report(&self) -> Result<Vec<ReportRow>>;
+}
+```
+
 ## Aliases
 
 Reusable SQL fragments for DRY code:
@@ -634,16 +635,6 @@ trait UserRepo {
         min_age: u8,
         min_orders: i32
     ) -> Result<Vec<CustomerStats>>;
-}
-```
-
-### File-based Queries
-
-```rust
-#[repo]
-trait UserRepo {
-    #[dml(file = "queries/complex_user_report.sql")]
-    async fn generate_report(&self) -> Result<Vec<ReportRow>>;
 }
 ```
 
