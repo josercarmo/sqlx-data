@@ -595,8 +595,6 @@ See the generated SQL and implementation in your IDE:
 
 ![Hover to see generated code](https://github.com/josercarmo/sqlx-data/raw/HEAD/resources/hover_to_inspect.gif)
 
-**Pro tip:** Copy the generated code to override methods or call `_query` methods from custom logic:
-
 ```rust
 impl UserRepo for App {
     fn get_pool(&self) -> &Pool { &self.pool }
