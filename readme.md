@@ -529,22 +529,15 @@ trait AdminRepo {
 ---
 
 ### Binary Data (BLOBs)
-Efficient handling of binary data:
+For a table with an integer primary key `id`, a `name`, and a `data` BLOB:
 
 ```rust
 use bytes::Bytes;
 
 #[repo]
 trait FileRepo {
-    #[dml("INSERT INTO files (name, content_type, file_size, data, is_compressed) VALUES (?, ?, ?, ?, ?)")]
-    async fn upload(
-        &self,
-        name: String,
-        content_type: String,
-        file_size: u32,
-        data: bytes::Bytes,
-        is_compressed: bool
-    ) -> Result<QueryResult>;
+    #[dml("INSERT INTO files (name, data) VALUES (?, ?)")]
+    async fn upload(&self, name: String, data: Bytes) -> Result<QueryResult>;
 
     #[dml("SELECT data FROM files WHERE id = ?")]
     async fn download(&self, id: i64) -> Result<Vec<u8>>;
