@@ -349,31 +349,11 @@ let params = ParamsBuilder::new()
 
 ## Parameter Naming
 
-Clean, readable queries with named parameters using `@parameter_name` syntax. Parameters can be defined in any order and reused multiple times.
+PostgreSQL, SQLite, and MySQL bind named parameters by name. Here `@term` appears twice, and the Rust method takes `min_age` first.
 
-### Basic Named Parameters
 ```rust
-#[repo]
-trait UserRepo {
-    // Single named parameter
-    #[dml("SELECT * FROM users WHERE name = @name")]
-    async fn find_by_name(&self, name: String) -> Result<Vec<User>>;
-
-    // Multiple named parameters in any order
-    #[dml("SELECT * FROM users WHERE age > @min_age AND name LIKE @pattern")]
-    async fn find_by_age_and_name(&self, pattern: String, min_age: u8) -> Result<Vec<User>>;
-}
-```
-
-### Parameter Reuse
-PostgreSQL, SQLite and MySQL support repeated named parameters.
-```rust
-#[repo]
-trait UserRepo {
-    // @search_term used twice
-    #[dml("SELECT * FROM users WHERE (name = @search_term OR email = @search_term) AND age > @min_age")]
-    async fn search_user(&self, search_term: String, min_age: u8) -> Result<Vec<User>>;
-}
+#[dml("SELECT * FROM users WHERE (name = @term OR email = @term) AND age >= @min_age")]
+async fn search(&self, min_age: u8, term: String) -> Result<Vec<User>>;
 ```
 
 ### Positional parameters
