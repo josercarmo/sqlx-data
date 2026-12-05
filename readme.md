@@ -347,6 +347,12 @@ async fn search(&self, min_age: u8, term: String) -> Result<Vec<User>>;
 
 Each query uses one parameter style. Use `@name` throughout a named query, or use the database's native positional markers throughout a positional query. The macro rejects queries that mix the two styles. Text inside quoted literals and ordinary comments is preserved.
 
+| Database | Placeholder | Example |
+|----------|-------------|---------|
+| **MySQL** | `?` | `WHERE id = ?` |
+| **PostgreSQL** | `$1`, `$2` | `WHERE id = $1` |
+| **SQLite** | `$1`, `$2` | `WHERE id = $1` |
+
 ### Complex Queries
 Named parameters shine in complex queries with many conditions:
 ```rust
@@ -733,16 +739,6 @@ trait UserRepo {
 | `Slice<T>` | `Slice<User>` | Paginated |
 | `Cursor<T>` | `Cursor<User>` | Paginated |
 | Database-specific | `MySqlQueryResult`, `PgQueryResult` | `execute` |
-
----
-
-## Database Support
-
-| Database | Placeholder | Example |
-|----------|-------------|---------|
-| **MySQL** | `?` | `WHERE id = ?` |
-| **PostgreSQL** | `$1`, `$2` | `WHERE id = $1` |
-| **SQLite** | `$1`, `$2` | `WHERE id = $1` |
 
 ---
 
