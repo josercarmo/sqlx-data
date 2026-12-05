@@ -15,7 +15,7 @@ members = [
 default-members = ["sqlx-data"]
 
 [workspace.package]
-version = "0.1.5"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.94"
 authors = ["Jose Carmo <jose.rcarmo@gmail.com>"]
@@ -45,11 +45,11 @@ ahash = "0.8"
 futures = { version = "0.3" }
 thiserror = "2.0.17"
 jiff-sqlx = { version = "0.2", default-features = false }
-sqlx-data = { version = "0.1.0", path = "sqlx-data" }
-sqlx-data-params = { version = "0.1.0", path = "sqlx-data-params" }
-sqlx-data-parser = { version = "0.1.0", path = "sqlx-data-parser" }
-sqlx-data-macros = { version = "0.1.0", path = "sqlx-data-macros" }
-sqlx-data-integration = { version = "0.1.0", path = "sqlx-data-integration" }
+sqlx-data = { version = "0.2.0", path = "sqlx-data" }
+sqlx-data-params = { version = "0.2.0", path = "sqlx-data-params" }
+sqlx-data-parser = { version = "0.2.0", path = "sqlx-data-parser" }
+sqlx-data-macros = { version = "0.2.0", path = "sqlx-data-macros" }
+sqlx-data-integration = { version = "0.2.0", path = "sqlx-data-integration" }
 
 
 # Dev dependencies

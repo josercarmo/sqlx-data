@@ -81,12 +81,12 @@ trait UserRepo {
 
 ## Quick Start
 
-The published release, `sqlx-data 0.1.5`, uses SQLx 0.8. The next planned release is **0.2.0**, targeting SQLx 0.9 and Rust 1.94+.
+SQLx-Data 0.2.0 targets SQLx 0.9 and Rust 1.94+.
 
 ```toml
 [dependencies]
-sqlx-data = { version = "0.1.5", features = ["sqlite", "json"] }
-sqlx = { version = "0.8", features = ["sqlite", "runtime-tokio", "macros"] }
+sqlx-data = { version = "0.2.0", features = ["sqlite", "json"] }
+sqlx = { version = "0.9", features = ["sqlite", "runtime-tokio", "macros"] }
 tokio = { version = "1", features = ["full"] }
 ```
 
