@@ -149,12 +149,12 @@ Choose one database backend and enable the types your application uses.
 
 ## Quick Start
 
-This checkout uses SQLx 0.9 and Rust 1.94+. The example assumes your application sits next to the repository. Adjust the path for your checkout.
+The published release, `sqlx-data 0.1.5`, uses SQLx 0.8. The next planned release is **0.2.0**, targeting SQLx 0.9 and Rust 1.94+.
 
 ```toml
 [dependencies]
-sqlx-data = { path = "../sqlx-data/sqlx-data", features = ["sqlite", "json"] }
-sqlx = { version = "0.9", features = ["sqlite", "runtime-tokio", "macros"] }
+sqlx-data = { version = "0.1.5", features = ["sqlite", "json"] }
+sqlx = { version = "0.8", features = ["sqlite", "runtime-tokio", "macros"] }
 tokio = { version = "1", features = ["full"] }
 ```
 
@@ -534,13 +534,17 @@ For a table with an integer primary key `id`, a `name`, and a `data` BLOB:
 ```rust
 use bytes::Bytes;
 
+struct FileData {
+    data: Vec<u8>,
+}
+
 #[repo]
 trait FileRepo {
     #[dml("INSERT INTO files (name, data) VALUES (?, ?)")]
     async fn upload(&self, name: String, data: Bytes) -> Result<QueryResult>;
 
     #[dml("SELECT data FROM files WHERE id = ?")]
-    async fn download(&self, id: i64) -> Result<Vec<u8>>;
+    async fn download(&self, id: i64) -> Result<FileData>;
 }
 ```
 
