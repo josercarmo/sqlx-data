@@ -34,14 +34,14 @@ trait UserRepo {
 
 ## Features
 
-### 🎯 Core
+### Core
 
 - **Zero boilerplate** — Write traits, not implementations
 - **Compile-time safety** — SQLx checks the base SQL against your schema at build time
 - **Smart type inference** — Returns `T`, `Option<T>`, `Vec<T>`, tuples, scalars and others
 - **Multi-database** — PostgreSQL, MySQL, SQLite
 
-### 🚀 Advanced
+### Advanced
 
 - **[Pagination & Dynamic Queries](#pagination--dynamic-queries)**
   Built-in Serial, Slice, and Cursor strategies. Automatically generates the correct `COUNT(*)` query for pagination metadata and handles complex dynamic filters via `ParamsBuilder`.
@@ -78,31 +78,6 @@ trait UserRepo {
 
 - **[Hover to inspect](#hover-to-inspect)**
   Hover over any repository method in your IDE to see the exact SQL query and generated implementation code.
-
-## Feature Flags
-
-Choose one database backend and enable the types your application uses.
-
-### Database Features (choose one)
-- `sqlite` — SQLite database support
-- `mysql` — MySQL database support
-- `postgres` — PostgreSQL database support
-
-### Type Features
-- `json` — JSON support with automatic serialization (recommended)
-- `chrono` — Chrono date/time types
-- `time` — Time crate support
-- `uuid` — UUID type support
-- `bigdecimal` — BigDecimal support
-- `rust_decimal` — Rust Decimal support
-- `ipnet` — IP network types
-- `bit-vec` — Bit vector support
-- `mac_address` — MAC address types
-
-### Other Features
-- `tracing` — Automatic query instrumentation
-- `tls-native` — Native TLS support
-- `tls-rustls` — Rustls TLS support
 
 ## Quick Start
 
