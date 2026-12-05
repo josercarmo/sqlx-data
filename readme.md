@@ -592,33 +592,16 @@ tx.commit().await?;
 
 **Alternative: Direct Executor Parameters**
 
-You can also pass executors directly as method parameters without code generation:
+To run a query inside the caller's transaction, take the transaction as a method parameter.
 
 ```rust
 #[repo]
 trait UserRepo {
-    // Method with explicit pool parameter
-    #[dml("SELECT * FROM users WHERE id = ?")]
-    async fn find_by_id_with_pool(&self, id: i64, pool: &Pool) -> Result<User>;
-
-    // Method with transaction parameter
     #[dml("SELECT * FROM users WHERE id = ?")]
     async fn find_by_id_with_tx(&self, id: i64, tx: &mut Transaction<'_>) -> Result<User>;
-
-    // Method with connection parameter
-    #[dml("SELECT * FROM users WHERE id = ?")]
-    async fn find_by_id_with_conn(&self, id: i64, conn: &mut Connection) -> Result<User>;
-
-    // Generic executor support
-    #[dml("INSERT INTO users (name) VALUES (?)")]
-    async fn create_user<'e, E>(&self, name: String, executor: impl Executor<'_>) -> Result<QueryResult>;
 }
 
-// Usage
-let user = repo.find_by_id_with_pool(1, &pool).await?;
 let user = repo.find_by_id_with_tx(2, &mut tx).await?;
-let user = repo.find_by_id_with_conn(3, &mut conn).await?;
-repo.create_user("Alice".into(), &pool).await?;  // Works with any executor
 ```
 
 ---
