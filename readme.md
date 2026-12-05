@@ -581,12 +581,7 @@ trait UserRepo {
     async fn update_name(&self, name: String, id: i64) -> Result<QueryResult>;
 }
 
-// Generates 5 methods:
-// - update_name(&self, ...)                           // uses get_pool()
-// - update_name_with_pool(&self, pool: &Pool, ...)    // explicit pool
-// - update_name_with_tx(&self, tx: &mut Transaction, ...)
-// - update_name_with_conn(&self, conn: &mut Connection, ...)
-// - update_name_with_executor(&self, exec: impl Executor, ...)
+// Generated suffixes: _with_pool, _with_tx, _with_conn, and _with_executor.
 
 // Usage
 let mut tx = pool.begin().await?;
